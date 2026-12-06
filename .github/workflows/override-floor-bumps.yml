@@ -10,11 +10,23 @@ name: Override floor bumps
 # scripts/bump-override-floors.mjs, verifies, and opens a PR, turning a manual
 # investigation into a review-and-merge.
 #
-# NOTE: the PR is opened with the default GITHUB_TOKEN, so it will NOT trigger
-# the CI workflow (GitHub blocks that recursion). This job therefore runs the
-# full verification itself (audit:prod, check:overrides, build, tests) before
-# opening the PR — it is already green when you see it. To also get CI checks on
-# the PR, give the "Open PR" step a PAT secret instead of github.token.
+# AUTH: this job needs a token that can *create* a PR. The org is under an
+# enterprise policy that blocks Actions' default GITHUB_TOKEN from creating or
+# approving pull requests, so we use a dedicated secret, FLOOR_BUMP_PAT, for both
+# the checkout (so the push is attributed to it) and the `gh pr create` step.
+#   Create a fine-grained PAT scoped to THIS repo with:
+#     - Contents: Read and write
+#     - Pull requests: Read and write
+#   then add it as the repo secret FLOOR_BUMP_PAT
+#   (Settings → Secrets and variables → Actions → New repository secret).
+# The `|| github.token` fallback keeps the file valid before the secret exists:
+# without the PAT the push still works but CI won't run on the PR, and the PR
+# create will fail under the enterprise policy — so set the secret.
+#
+# Because a PAT push (unlike a github.token push) DOES trigger CI, the generated
+# PR gets its own CI run. This job still runs the full verification itself
+# (audit:prod, check:overrides, build, tests) before opening the PR, so it is
+# already green when you see it.
 
 on:
   schedule:
@@ -32,6 +44,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Persist the floor-bump PAT (if set) as the git credential so the later
+          # `git push` is attributed to it — that is what makes CI run on the PR.
+          # Falls back to github.token, which can push but won't trigger CI.
+          token: ${{ secrets.FLOOR_BUMP_PAT || github.token }}
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -67,7 +84,9 @@ jobs:
       - name: Open or update the fix PR
         if: steps.changed.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          # The PAT is required to create the PR (enterprise policy blocks
+          # github.token from doing so). Fallback keeps the file valid pre-secret.
+          GH_TOKEN: ${{ secrets.FLOOR_BUMP_PAT || github.token }}
         run: |
           set -euo pipefail
           BRANCH="chore/override-floor-bumps"
@@ -81,7 +100,7 @@ jobs:
               `## Raised targeted override floors\n${raised}\n\n` +
               `## Needs manual attention (no targeted floor to raise)\n${manual}\n\n` +
               `Verified in the workflow run: \`audit:prod\`, \`check:overrides\`, build, and tests all passed. ` +
-              `Opened with the default token, so CI will not auto-run here — re-run it or merge (main CI will confirm).\n`
+              `Opened via the floor-bump PAT, so CI runs on this PR; review and merge once green.\n`
             );
           ' "$SUMMARY_JSON")
           git config user.name "github-actions[bot]"
