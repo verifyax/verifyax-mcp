@@ -12,21 +12,26 @@ name: Override floor bumps
 #
 # AUTH: this job needs a token that can *create* a PR. The org is under an
 # enterprise policy that blocks Actions' default GITHUB_TOKEN from creating or
-# approving pull requests, so we use a dedicated secret, FLOOR_BUMP_PAT, for both
-# the checkout (so the push is attributed to it) and the `gh pr create` step.
+# approving pull requests, so we use a dedicated secret, FLOOR_BUMP_PAT.
 #   Create a fine-grained PAT scoped to THIS repo with:
 #     - Contents: Read and write
 #     - Pull requests: Read and write
 #   then add it as the repo secret FLOOR_BUMP_PAT
 #   (Settings → Secrets and variables → Actions → New repository secret).
-# The `|| github.token` fallback keeps the file valid before the secret exists:
-# without the PAT the push still works but CI won't run on the PR, and the PR
-# create will fail under the enterprise policy — so set the secret.
 #
-# Because a PAT push (unlike a github.token push) DOES trigger CI, the generated
-# PR gets its own CI run. This job still runs the full verification itself
-# (audit:prod, check:overrides, build, tests) before opening the PR, so it is
-# already green when you see it.
+# SECURITY: the PAT is long-lived and write-capable, so it is introduced ONLY in
+# the final "Open PR" step — after install/build/test have run. Checkout uses
+# persist-credentials:false so NO git credential (not even the default token) is
+# written to .git/config while untrusted dependency code runs; the PAT therefore
+# can't be read by a compromised dependency during `pnpm install`/`test`. The
+# `|| github.token` fallback keeps the file valid before the secret exists:
+# without the PAT the push still works but the PR create fails under the
+# enterprise policy — so set the secret.
+#
+# Because the PR is OPENED by the PAT (a real credential, not GITHUB_TOKEN), the
+# `pull_request` event fires and CI runs on the generated PR. This job still runs
+# the full verification itself (audit:prod, check:overrides, build, tests) before
+# opening the PR, so it is already green when you see it.
 
 on:
   schedule:
@@ -45,10 +50,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Persist the floor-bump PAT (if set) as the git credential so the later
-          # `git push` is attributed to it — that is what makes CI run on the PR.
-          # Falls back to github.token, which can push but won't trigger CI.
-          token: ${{ secrets.FLOOR_BUMP_PAT || github.token }}
+          # Do NOT persist any credential in .git/config: the PAT is long-lived and
+          # must not be readable by dependency code during install/build/test. The
+          # push and PR creation supply the PAT just-in-time in the final step.
+          persist-credentials: false
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -108,11 +113,17 @@ jobs:
           git checkout -B "$BRANCH"
           git add pnpm-workspace.yaml pnpm-lock.yaml
           git commit -m "fix(deps): raise stale pnpm override floors to patched versions"
+          # Supply the PAT only now, via a one-off authenticated URL rather than a
+          # persisted remote, so it is never written to .git/config where the
+          # dependency code run in earlier steps could have read it. set -x is off
+          # and Actions masks secrets, so the token is not exposed in the logs.
           # Plain --force (not --force-with-lease): this branch is bot-exclusive
           # and force-updated every run, and a fresh checkout never fetched it, so
           # --force-with-lease has no base ref and rejects with "stale info" once
           # the branch already exists.
-          git push --force -u origin "$BRANCH"
+          git push --force \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "HEAD:refs/heads/$BRANCH"
           rm -f bump.log
           if [ -z "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
             gh pr create --head "$BRANCH" --base main \
