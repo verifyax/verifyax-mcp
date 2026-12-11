@@ -172,68 +172,14 @@ describe('simulations', () => {
     );
   });
 
-  it('throws when the evaluation scores envelope has no payload', async () => {
+  it('fetches run output', async () => {
     server.use(
-      http.get(`${API_BASE}/simulations/run-1/evaluation/scores`, () =>
-        HttpResponse.json({ success: false })
-      )
-    );
-
-    await expect(makeClient().simulations.getEvaluationScores('run-1')).rejects.toBeInstanceOf(
-      VerifyaxError
-    );
-  });
-
-  it('throws when the evaluation scores envelope omits data despite success', async () => {
-    server.use(
-      http.get(`${API_BASE}/simulations/run-1/evaluation/scores`, () =>
-        HttpResponse.json({ success: true })
-      )
-    );
-
-    await expect(makeClient().simulations.getEvaluationScores('run-1')).rejects.toBeInstanceOf(
-      VerifyaxError
-    );
-  });
-
-  it('throws when the batch scores envelope has no payload', async () => {
-    server.use(
-      http.get(`${API_BASE}/simulations/scores`, () => HttpResponse.json({ success: false }))
-    );
-
-    await expect(makeClient().simulations.getScores(['run-1'])).rejects.toBeInstanceOf(
-      VerifyaxError
-    );
-  });
-
-  it('throws when the batch scores envelope omits scores despite success', async () => {
-    server.use(
-      http.get(`${API_BASE}/simulations/scores`, () =>
-        HttpResponse.json({ success: true, data: {} })
-      )
-    );
-
-    await expect(makeClient().simulations.getScores(['run-1'])).rejects.toBeInstanceOf(
-      VerifyaxError
-    );
-  });
-
-  it('fetches evaluation scores and run output', async () => {
-    server.use(
-      http.get(`${API_BASE}/simulations/run-1/evaluation/scores`, () =>
-        HttpResponse.json({
-          success: true,
-          data: { overall_score: 0.91, per_tag_scores: { empathy: 0.9 } },
-        })
-      ),
       http.get(`${API_BASE}/simulations/run-1/output`, () =>
         HttpResponse.json({ rounds: [{ messages: [] }] })
       )
     );
 
-    const client = makeClient();
-    expect((await client.simulations.getEvaluationScores('run-1')).overall_score).toBe(0.91);
-    expect(await client.simulations.getOutput('run-1')).toMatchObject({
+    expect(await makeClient().simulations.getOutput('run-1')).toMatchObject({
       rounds: expect.anything(),
     });
   });
@@ -256,25 +202,13 @@ describe('simulations', () => {
     expect(seenUrl).toContain('path=files%2Fmessages%2F1.pdf');
   });
 
-  it('lists runs for a scenario and fetches batch scores', async () => {
-    let seenUrl = '';
+  it('lists runs for a scenario', async () => {
     server.use(
       http.get(`${API_BASE}/simulations/scenarios/scn-1`, () =>
         HttpResponse.json([{ uuid: 'run-1', status: 'COMPLETED' }])
-      ),
-      http.get(`${API_BASE}/simulations/scores`, ({ request }) => {
-        seenUrl = request.url;
-        return HttpResponse.json({
-          success: true,
-          data: { scores: { 'run-1': { overall_score: 0.8 } } },
-        });
-      })
+      )
     );
 
-    const client = makeClient();
-    expect(await client.simulations.listForScenario('scn-1')).toHaveLength(1);
-    const scores = await client.simulations.getScores(['run-1', 'run-2']);
-    expect(scores['run-1']?.overall_score).toBe(0.8);
-    expect(seenUrl).toContain('ids=run-1%2Crun-2');
+    expect(await makeClient().simulations.listForScenario('scn-1')).toHaveLength(1);
   });
 });

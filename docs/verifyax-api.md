@@ -1,6 +1,6 @@
 ---
 name: verifyax-api
-description: Drive the VerifyAX agent evaluation platform programmatically through its REST API — register AI agents (A2A, REST/API, Direct Line, MCP), generate test scenarios with skill tags, trigger simulation runs against them, poll async jobs, and fetch evaluation results. Use this skill whenever the user mentions VerifyAX, the verifyax.com console, or wants to evaluate, benchmark, simulate, or test an AI agent against scenarios via API — even if they don't explicitly say "VerifyAX API". Also use when the user references endpoints under console.verifyax.com, asks how to script agent evals, wants to chain register-agent → run-simulation → fetch-results, or needs help interpreting VerifyAX job statuses, scenario tags, or credit estimates.
+description: Drive the VerifyAX agent evaluation platform programmatically through its REST API — register AI agents (A2A, REST/API, Direct Line, MCP), generate test scenarios with skill tags, trigger simulation runs against them, poll async jobs, and fetch evaluation results. Use this skill whenever the user mentions VerifyAX, the verifyax.com console, or wants to evaluate, benchmark, simulate, or test an AI agent against scenarios via API — even if they don't explicitly say "VerifyAX API". Also use when the user references endpoints under console.verifyax.com, asks how to script agent evals, wants to chain register-agent → run-simulation → fetch-results, or needs help interpreting VerifyAX job statuses, scenario tags, or credit estimates. This skill is best when writing or running code against the API; for no-code conversational workflows, the verifyax-mcp plugin (the @verifyax/mcp-server MCP server) exposes the same capabilities as native tools Claude can call directly.
 ---
 
 # VerifyAX API Skill
@@ -37,9 +37,10 @@ Pipeline: Register Agent → Create Scenario → Trigger Simulation → Evaluate
 - Timestamps are ISO 8601 UTC with trailing `Z` (e.g. `2026-04-22T09:05:43Z`). Resources with lifecycle carry `created_at`/`updated_at`.
 - Lifecycle status enums are **UPPERCASE** (`PENDING`, `PROCESSING`, `COMPLETED`, `FAILED`, `CANCELLED`); generation inputs like `scenario_type` are lowercase snake_case. `agent_type` values include `A2A`, `API`, `DIRECTLINE`, `EXTENSION`, `MCP`.
 - **Treat enum sets as open and tolerate unknown response fields** — new enum values and new top-level keys ship without a version bump. Handle an unrecognised status as "not yet terminal" rather than asserting the set is closed.
-- List endpoints return plain JSON arrays (no envelope). **Exception:** `GET /v1/simulations` returns a paginated object `{ items: [], total: number, limit: number, offset: number }`. Paginate all list endpoints with `limit` (default 100, max 1000; `1 ≤ limit ≤ 1000`) and `offset`. Ordering is stable within one call but not across calls.
+- List endpoints return plain JSON arrays (no envelope). Paginate with `limit` (default 100, max 1000; `1 ≤ limit ≤ 1000`) and `offset`. Ordering is stable within one call but not across calls.
+- **Gateway reporting routes** return mixed shapes: `GET /v1/billing/balance` is flat `{ credits_remaining, … }`; `GET /v1/simulations/{id}/evaluation` and `GET /v1/logs` return `{ success, data, … }`. Read the evaluation from `response.data`, not the top level. Verifyax-proxied routes (agents, scenarios, jobs, most simulations) return resource bodies directly unless noted.
 - Filters combine with AND. Omit a param to leave that dimension unfiltered.
-- **Request bodies:** unknown keys are generally ignored on most endpoints. **Exceptions:** `POST /v1/scenarios/generate` and `POST /v1/scenarios/generate-from-qna` forward documented public fields, plus unpublished `definition_format` on generate. Other internal engine/model/DAG knobs are **stripped at the gateway** before verifyax-api sees the body.
+- **Request bodies:** unknown keys are generally ignored on most endpoints. **Exceptions:** `POST /v1/scenarios/generate` and `POST /v1/scenarios/generate-from-qna` forward **only documented public fields** — internal engine/model/DAG knobs are **stripped at the gateway** before verifyax-api sees the body.
 - **Error bodies: the HTTP status code is the source of truth** — read it from the status line, not the body. There is **no `statusCode` field** in error bodies except on gateway rate-limit responses. Body shape varies by origin: gateway errors return `message`; gateway proxy/transport failures return `detail`; underlying-API errors usually carry `detail` (sometimes `error` + `message`); rate-limit responses carry `error`, `message`, and `statusCode`. Branch on the status code; for logging, read whichever of `message` / `detail` / `error` is present.
 
 ### Rate limiting
@@ -72,10 +73,9 @@ POST /v1/agents
       "transport": "streamable-http | sse | auto",
       "enabled_tools": ["tool_name"]
     },
-    "include_full_context": "always | never | first_only", // default never
+    "include_full_scenario": "always | never | first_only", // default never
     "include_message_history": false,
-    "max_requests_per_minute": 4,
-    "timeout": 15000,                 // ms, min 500
+    "timeout": 45000,                 // ms, min 500, default 45000
     "default_output_modes": [],       // A2A output modes the agent should produce
     "agent_card_url": "https://...",  // A2A card override
     "agent_card_path": "/.well-known/agent-card.json"
@@ -107,7 +107,7 @@ DELETE /v1/agents/{agent_uuid}
 POST /v1/agents/tests/agent-card          // fetch A2A agent card
 { "agent_url": "...", "agent_type": "A2A", "agent_parameters": {...} }
 
-POST /v1/agents/tests/a2a-connection      // card + message probe (+ optional mini-sims when agent_uuid set)
+POST /v1/agents/tests/a2a-connection      // saved agent: returns at once (`testing_started`); poll `connection_check.phase` and `reach_failure`. Unsaved: card + message, then `save_and_retest`
 { "agent_url": "...", "agent_type": "A2A", "agent_parameters": {...}, "message": "Hello" }
 
 POST /v1/agents/tests/a2a-message        // single A2A message probe (lighter than a2a-connection)
@@ -116,16 +116,17 @@ POST /v1/agents/tests/a2a-message        // single A2A message probe (lighter th
 POST /v1/agents/tests/api-agent-test      // probe REST endpoint
 { "url": "...", "method": "GET", "headers": {}, "body": null, "timeout": 10 }  // timeout in seconds, default 10
 
-POST /v1/agents/tests/api-agent-test-curl // parse + execute a cURL command
-{ "curl_command": "curl -X GET '...'", "timeout": 10 }
+POST /v1/agents/tests/api-agent-test-curl // run a curl agent turn
+{ "curl": { "message": { "command": "curl -X GET '...'", "response_message_jsonpaths": ["$.message"] } }, "timeout": 10 }
 
 POST /v1/agents/tests/api-agent-test-directline  // Copilot Studio probe (flat body)
 { "secret": "<direct-line-secret>", "region": "global", "message": "Hello", "timeout": 60 }
 // Registration nests secret/region under agent_parameters.directline on POST /v1/agents
 
-POST /v1/agents/tests/mcp-connection    // discover MCP tools + optional adapter probe
+POST /v1/agents/tests/mcp-connection    // discover MCP tools + optional adapter agent-card probe
 { "mcp_url": "https://mcp.example.com/mcp", "auth_method": "bearer", "token": "...", "agent_url": "https://adapter.example.run.app" }
 // Same values nest under agent_parameters.mcp when registering with agent_type MCP
+// Does not send A2A probe messages or run mini scenarios.
 ```
 
 ## Scenarios
@@ -135,19 +136,20 @@ POST /v1/agents/tests/mcp-connection    // discover MCP tools + optional adapter
 POST /v1/scenarios/generate
 {
   "name": "string (required, workspace-unique)",
+  "description": "string (optional)",
   "scenario_type": "info_exchange | interview",   // info_exchange is the default
   "context_prompt": "string",
-  "tags": ["tag1", "tag2"],             // tag `name` from GET /api/v1/tags; max 5 info_exchange / 2 interview
+  "tags": ["tag1", "tag2"],             // tag `name` from GET /api/v1/tags; max 5 info_exchange / 1 interview
+                                        // required unless num_scenarios > 1, which uses tag_pool instead
   "num_scenarios": 1,                   // 1-50; >1 enables batch mode (requires batch fields)
   // batch-only fields:
   "tag_pool": ["tag1", ...],            // universe to draw from (each must allow your scenario_type)
   "include_tags": ["tag1"],             // must appear in every scenario; subset of tag_pool
-  "total_tags": 3,                      // tags per scenario; same caps as `tags`
-  "max_tags_per_npc": 1,                // default 1; ignored for interview
-  "definition_format": "simulation_input" // new-engine document; gateway forwards it though it is not in the published schema. Omit it and the API still writes a Playground scenario_input. The MCP generate_scenario tool always sends simulation_input.
+  "total_tags": 3,                      // tags per scenario; same caps as `tags` (5 / 1)
+  "max_tags_per_npc": 1                 // default 1; ignored for interview
 }
 // Returns 201 Created: { uuid (scenario id), job_uuid, batch_uuid, batch_scenario_uuids (batch mode only), ... }
-// Documented fields above are forwarded. definition_format is forwarded too, though unpublished. Do not send other internal engine/model/DAG knobs.
+// Only documented fields above are forwarded — do not send internal engine/model/DAG knobs.
 // Poll job_uuid until COMPLETED before running simulations.
 // Run-time timeout is set per run via POST /v1/engine/simulate/scenario (timeout_minutes), not on generate.
 ```
@@ -160,7 +162,7 @@ POST /v1/scenarios/generate-from-qna
   "description": "string (optional)",
   "context_prompt": "string (optional)",
   "questions": [
-    { "question": "...", "correct_answer": "...", "is_hallucination_trap": false }
+    { "question": "...", "correct_answer": "...", "kind": "formal" }
   ]
 }
 // Returns 201 + job_uuid; same async scenario_creation polling as /scenarios/generate.
@@ -215,7 +217,7 @@ POST /v1/engine/simulate/scenario
   "scenario_uuids": ["...", "..."],   // up to 50; linked run group; mutually exclusive with scenario_uuid
 
   "agent_uuid": "...",
-  "evaluate_on_complete": true,    // default true; auto-queues evaluation when run finishes
+  "evaluate_on_complete": true,    // default true; keep true for any batch that needs reports
   "num_runs": 1,                   // default 1; parallel repetitions (1-10)
   "timeout_minutes": 30            // optional 1-240; overrides scenario default for this run
 }
@@ -231,10 +233,13 @@ POST /v1/engine/workspace-credit-preview
   "mode": "scenario_run",          // required; also "scenario_generation" to preview generation cost
   "scenario_uuid": "...",          // required for scenario_run
   "num_runs": 1,                   // 1-10; multiplies the per-run estimate
-  "timeout_minutes": 30,           // optional; affects run credit estimate
+  "timeout_minutes": 30,           // optional; affects metered run credit estimate only
   "agent_uuid": "..."              // optional
 }
-// Returns: { balance, newRunEstimatedCredits, existingRuns, pendingCommittedTotal }
+// Returns: { balance, newRunEstimatedCredits, newRunEstimateMetadata, existingRuns, pendingCommittedTotal }
+// Fixed-price orgs: newRunEstimatedCredits is exact (price book quote); metadata has pricing=fixed and quote_breakdown.
+// Tag lines scale by testing depth: org Q&A banks, authored question banks, workflow steps, and catalogue test_plan tags use tag_question_counts as angle count N; per-tag credits are (N × per_tag_rate) / angles_per_tag (K). quote_breakdown rows show angle_count and angles_per_tag when scaled.
+// Metered orgs: metadata may include estimate_breakdown and min/max billable intervals.
 ```
 
 ### Poll run status
@@ -256,34 +261,32 @@ POST   /v1/simulations/{simulation_uuid}/cancel
 DELETE /v1/simulations/{simulation_uuid}   // terminal runs only
 ```
 
-### Trigger evaluation manually (if not using evaluate_on_complete)
-```
-POST /v1/engine/evaluate/trigger
-{ "simulation_uuid": "..." }
-```
-
 ### Fetch evaluation results
 ```
 GET /v1/simulations/evaluations/{evaluation_job_uuid}
-// evaluation_job_uuid from trigger response or run record evaluation_jobs[].
-// Full evaluation payload including nested `evaluation` object.
+// evaluation_job_uuid from the run record's evaluation_jobs[].
+// Flat GetEvaluationResponse (no success envelope): evaluation_job_uuid, simulation_uuid,
+// current_status, evaluation { ... }, created_at, updated_at.
 
-GET /v1/simulations/{simulation_uuid}/evaluation          // gateway reporting shortcut (scores payload)
-GET /v1/simulations/{simulation_uuid}/evaluation/scores   // { overall_score, per_tag_scores, ... }
-GET /v1/simulations/scores?ids=uuid1,uuid2               // batch scores map
+GET /v1/simulations/{simulation_uuid}/evaluation
+// Gateway reporting route — { success, data }. data.evaluation.skills[].grade_label is the
+// rubric label (Optimal, Proficient, Marginal, Substandard, Critical, or Incomplete).
+// Each skill's rows are on skills[].evaluations. A question row has verdict
+// (correct, partial, or incorrect), question, and answer. There is no numeric grade.
 ```
 
 ### Structured run output (JSON)
 ```
 GET /v1/simulations/{simulation_uuid}/output
-// Parsed ScenarioOutput / response.json document for a completed run (application/json).
+// Parsed SimulationOutput / response.json document for a completed run (application/json).
 // Use this for programmatic transcript inspection; use /files for binary artifacts.
 ```
 
 ### Download run artifacts (binary)
 ```
-GET /v1/simulations/{simulation_uuid}/files?path=files/messages/round_1/1_report.pdf
+GET /v1/simulations/{simulation_uuid}/files?path=files/<artifact_id>/<sha256>/report.pdf
 // `path` is required, relative to the run directory, and MUST start with files/.
+// A run's files are stored at files/<artifact_id>/<sha256>/<name>.
 // Response is application/octet-stream — write response.content to disk; do not JSON.parse.
 // Typed SDK clients may not support binary yet; use raw HTTP (curl, requests, fetch arrayBuffer).
 // 400 if path is missing / traverses / lacks the files/ prefix; 403 wrong workspace; 404 missing run or file.
@@ -310,6 +313,30 @@ while True:
     time.sleep(15)
 ```
 
+## Favorites (baselines)
+
+A Favorite pins one run group as the baseline its agent is measured against. `pinned_at` is the time the Favorite was first saved. It is not updatable, so moving a Favorite to a newer run keeps that time.
+
+### List Favorites
+```
+GET /v1/gold-standards?agent_uuid=...&limit=100&offset=0
+```
+
+### Pin a run group
+```
+POST /v1/gold-standards
+{"run_group_uuid": "...", "label": "Nightly baseline"}
+```
+The run group must be evaluated. Its agent and scenarios are read from its members. Set `solo: true` to pin a single run rather than the batch it leads.
+
+### Move a Favorite to a newer run
+```
+PATCH /v1/gold-standards/{gold_uuid}
+{"run_group_uuid": "..."}
+```
+
+Unpinning and replaying a Favorite are workbench-only.
+
 ## Jobs
 
 Most async operations return a `job_uuid`. Use the Jobs API to monitor all of them uniformly.
@@ -328,7 +355,8 @@ Job fields: `uuid`, `job_type`, `current_status`, `current_progress_text`, `prog
 
 ```
 GET /v1/billing/balance
-// { credits_remaining, credits_used, plan, billing_period_end } for the API key's organization
+// Flat (no envelope): { credits_remaining, credits_used, plan, billing_period_end }
+// for the API key's organization. Customer billing credits — not per-run USD telemetry.
 
 GET /v1/usage/events
   ?product_area=scenario_run          // also scenario_generation, evaluation, ...
@@ -353,28 +381,26 @@ GET /v1/usage/calls
   &limit=100&offset=0
 ```
 
-Each event aggregates one or more calls (the underlying LLM/provider calls). Drill path: filter events by `simulation_uuid` → get `event_uuid` → list calls with `event_uuid` for per-model token detail. Use `failed=true` to find runs that consumed credits but didn't deliver.
+Usage events are LiteLLM/compute **telemetry** (flat array of event objects). There is no top-level `credits` field — sum platform USD spend with `actual_total_event_cost` (or `actual_total_llm_cost` for LLM-only). Billing debits are written separately to the ledger (`GET /v1/billing/balance` for org balance). Each event aggregates one or more calls. Drill path: filter events by `simulation_uuid` → get `event_uuid` → list calls with `event_uuid` for per-model token detail. `event_start_to` / `call_start_to` are exclusive upper bounds (`<`), not inclusive.
 
 ## Audit logs
 
 ```
 GET /v1/logs?from=2026-01-01T00:00:00Z&to=2026-01-31T23:59:59Z&limit=50&offset=0
+// Gateway reporting route — { success, data: [ ...entries ], pagination: { page, offset, limit, total, totalPages } }.
 // Optional filters: actor, action. Both from and to required together.
 ```
 
-## Client tags (org QnA benchmarks)
+## Org tag overlay (operator routes)
 
 ```
-POST /v1/client-tags/register-qna
-{
-  "skill_tag": "my_org_qna_tag",
-  "description": "...",
-  "testing_method": "...",
-  "qna": { "questions": [{ "question": "...", "correct_answer": "..." }] },
-  "dry_run": false
-}
-// Registers org-specific interview tag + benchmark payload to master-data storage.
-// Tag appears on GET /api/v1/tags with custom: true after registration.
+GET    /api/v1/client-tags?organization_uuid=<org>                        // rows as stored + seal status
+GET    /api/v1/client-tags/{skill_tag}?organization_uuid=<org>
+PUT    /api/v1/client-tags/{skill_tag}?organization_uuid=<org>            // create or update; qna optional; dry_run in body
+POST   /api/v1/client-tags/{skill_tag}/strip-qna?organization_uuid=<org>  // { "dry_run": false }
+DELETE /api/v1/client-tags/{skill_tag}?organization_uuid=<org>&dry_run=false
+// Called on verifyax-api directly with the service X-API-Key; not exposed through the gateway.
+// backend/verifyax-api/scripts/org_tags.py wraps them and is a dry run until --commit.
 ```
 
 ## Auth — One-time Login Token
@@ -419,52 +445,54 @@ Returns a **bare JSON array** — global catalogue merged with your organization
 | `name` | Canonical id — pass this string in `tags` / `tag_pool` on generate |
 | `category` | Grouping label |
 | `description` | What capability the tag measures |
-| `benchmark_family` | Benchmark family id — a string, an **array** of strings (e.g. `["agentharm", "air_bench"]`), or `null` for normal tags |
+| `benchmark_family` | Benchmark family id — a string, an **array** of strings (e.g. `["gaia", "browsecomp"]`), or `null` for normal tags |
 | `allowed_scenario_types` | Which `scenario_type` values may use this tag: `info_exchange`, `interview`, both, or `[]` (not selectable) |
 | `custom` | `true` when the tag comes from your org overlay |
 
 ### Let the API pick the tags
 
-Two endpoints rank tags for you. Both derive the tenant from the API key and restrict results to the `scenario_type` you pass.
+Two endpoints rank tags for you, so you do not have to filter the whole catalogue by hand. Both derive the tenant from the API key and both already restrict results to the `scenario_type` you pass.
 
 ```
 POST /v1/scenarios/tag-recommendation
 {
-  "scenario_type": "info_exchange | interview",
-  "context_prompt": "string",
-  "agent_uuid": "uuid"
+  "scenario_type": "info_exchange | interview",   // required
+  "context_prompt": "string",                     // at least one of context_prompt / agent_uuid
+  "agent_uuid": "uuid"                            // an A2A agent may trigger a live agent-card fetch
 }
-// At least one of context_prompt / agent_uuid. 200: bare array of tag objects (max ~20), same shape as GET /api/v1/tags.
-// 400 missing context, 404 agent not in workspace, 503/504 recommender down — fall back to tag-search or GET /api/v1/tags.
+// 200: a BARE ARRAY of tag objects in recommendation order, same shape as GET /api/v1/tags.
+// 400 missing context and agent, or bad scenario_type. 404 agent not in workspace.
+// 503 / 504 recommender dependency down or too slow -- fall back to the catalogue.
 ```
 
 ```
 POST /v1/scenarios/tag-search
 {
-  "scenario_type": "info_exchange | interview",
-  "query": "de-escalate angry customer",
-  "limit": 20
+  "scenario_type": "info_exchange | interview",   // required
+  "query": "de-escalate angry customer",          // required, >= 2 chars, natural language
+  "limit": 20                                     // 1-100, default 50
 }
-// query >= 2 chars. 200: { "success": true, "data": { "skill_tags": ["name", ...] } } — names only, ranked.
-// Per-user tag-search rate limit on the gateway in addition to the workspace public API limit.
+// 200: { "success": true, "data": { "skill_tags": ["name", ...] } } -- NAMES ONLY, ranked by
+// embedding similarity, no LLM. Note the wrapper: this one is not a bare array.
+// A per-user rate limit applies on top of the workspace limit.
 ```
 
-Recommendation uses the Workbench pipeline (embeddings + LLM); search is embedding similarity only (no LLM).
+Recommendation is the Workbench's own pipeline (embeddings + LLM, capped at 20); search is pure similarity and cheaper. Both are advisory: the caps and compatibility rules below still apply to whatever you send to generate.
 
 **Tag selection checklist (do this before `POST /v1/scenarios/generate`):**
 
 1. Get candidates — `POST /v1/scenarios/tag-recommendation` or `/tag-search` for a shortlist, or `GET /api/v1/tags` for the whole array.
 2. Filter tags where `allowed_scenario_types` includes your chosen `scenario_type`. When the field is omitted, treat as both types allowed.
 3. Skip tags with `allowed_scenario_types: []`.
-4. Pass each tag's **`name`** (exact string) in `tags` or `tag_pool`, at most **5** for `info_exchange` and **1** for `interview`.
+4. Pass each tag's **`name`** (exact string) in `tags` or `tag_pool`, at most 5 for `info_exchange` and 1 for `interview`.
 
-**Compatibility rules, all enforced on the generate request:**
+**Compatibility rules, all enforced on the request:**
 
 - Benchmark tags (`benchmark_family` set, except `qna`) → **`info_exchange` only**.
 - QnA tags (`benchmark_family: "qna"`) → **`interview` only**, and must be the **sole** tag.
 - Unknown tag names → rejected.
 
-`POST /v1/scenarios/generate` validates tag **counts, existence, and scenario-type compatibility synchronously**: an over-cap list is **422** and an unknown or incompatible tag is **400**, both before any `scenario_creation` job is queued. A job created from an accepted request can still fail for other reasons — poll `GET /v1/jobs/{job_uuid}` and read `error_details`. Worker messages may mention `--list-tags` — that is a **CLI-only** flag; ignore it and re-check the tag catalogue endpoint instead.
+`POST /v1/scenarios/generate` validates tag **counts, existence and scenario-type compatibility synchronously**: an over-cap list is **422** and an unknown or incompatible tag is **400**, both before any `scenario_creation` job is queued and before any credit is held. Do not expect a 201 and a FAILED job to poll for — read the 400 and fix the tag list. A job created from an accepted request can still fail for other reasons, so keep polling `GET /v1/jobs/{job_uuid}` and reading `error_details`. Worker messages may mention `--list-tags` — that is a **CLI-only** flag; ignore it and re-check the tag catalogue endpoint instead.
 
 ## Step-by-Step: Full Workflow
 
@@ -472,11 +500,11 @@ Recommendation uses the Workbench pipeline (embeddings + LLM); search is embeddi
 2. **Verify connectivity** — `POST /v1/agents/tests/agent-card` or `a2a-connection` / `mcp-connection` before committing
 3. **Discover tags** — `POST /v1/scenarios/tag-recommendation` (or `/tag-search`) for a ranked shortlist, or `GET /api/v1/tags` → filter by `allowed_scenario_types` for your `scenario_type`
 4. **Generate scenario** — `POST /v1/scenarios/generate` (or `generate-from-qna` for fixed Q&A) → store `uuid` + `job_uuid`
-5. **Wait for scenario** — poll `GET /v1/jobs/{job_uuid}` until `COMPLETED` (a bad tag list is already 400/422 on step 4; a `FAILED` job here is some other cause)
-6. **Estimate cost** — `POST /v1/engine/workspace-credit-preview`
+5. **Wait for scenario** — poll `GET /v1/jobs/{job_uuid}` until `COMPLETED` (a bad tag list is already a 400 on step 4; a `FAILED` job here is some other cause, so read `error_details`)
+6. **Estimate cost** — `POST /v1/engine/workspace-credit-preview` (exact fixed price or metered estimate)
 7. **Trigger run** — `POST /v1/engine/simulate/scenario` with `evaluate_on_complete: true` → store `simulation_uuid`
 8. **Poll run** — `GET /v1/simulations/{simulation_uuid}` every 15s until `COMPLETED`
-9. **Fetch evaluation** — `GET /v1/simulations/evaluations/{evaluation_job_uuid}` (or `/evaluation/scores` shortcut)
+9. **Fetch evaluation** — `GET /v1/simulations/{simulation_uuid}/evaluation` (gateway `{ success, data }`) or `GET /v1/simulations/evaluations/{evaluation_job_uuid}` (flat). Read `skills[].grade_label`. Question rows are `skills[].evaluations[].verdict`.
 10. **Fetch output** (optional) — `GET /v1/simulations/{simulation_uuid}/output` for JSON transcript payload
 11. **Download artifacts** (optional) — `GET /v1/simulations/{simulation_uuid}/files?path=files/...` (binary; raw HTTP)
 12. **Track spend** — `GET /v1/usage/events?simulation_uuid=...`
@@ -498,13 +526,17 @@ Recommendation uses the Workbench pipeline (embeddings + LLM); search is embeddi
 
 ### Tag errors on generate (rejected on the request, not a failed job)
 
-| Code | Likely cause | Fix |
-|------|--------------|-----|
-| 422 | Over tag cap for `scenario_type` | 5 for `info_exchange`, 1 for `interview` |
-| 400 | Unknown `name` or type disallows tag | Re-fetch tags or call `/tag-search`; use exact `name` values |
-| 400 | Benchmark tag with wrong `scenario_type` | Use `info_exchange`, or pick non-benchmark tags |
-| 400 | QnA tag with `info_exchange` | Switch to `interview` or remove QnA tag |
+Every endpoint where you choose the tags — `POST /v1/scenarios/generate` and `POST /v1/scenarios/{scenario_uuid}/generate-copy` — checks them on the request, before a job exists and before any credit is held. `generate-from-qna` picks its own tag, so none of these apply there.
+
+| Code | Message | Likely cause | Fix |
+|------|---------|--------------|-----|
+| 422 | `tags may have at most N entries for scenario_type=…` | Over the cap (body validation) | 5 for `info_exchange`, 1 for `interview` |
+| 400 | `tags are not available for scenario_type=…` | Unknown `name`, or one the type disallows | Re-fetch `GET /api/v1/tags` or call `/tag-search`; use exact `name` values |
+| 400 | `does not support … benchmark tags` | Benchmark tag with wrong `scenario_type` | Use `info_exchange`, or pick non-benchmark tags |
+| 400 | `QnA tags are only supported for 'interview'` | QnA tag with `info_exchange` | Switch to `interview` or remove the QnA tag |
+
+The split is worth knowing: counts and shape are body validation (**422**), while tag existence and compatibility are checked against the catalogue (**400**).
 
 ### Async scenario_creation failures (201 then FAILED job)
 
-A job can still fail after an accepted request — generation itself, not tag selection. Poll `GET /v1/jobs/{job_uuid}` and read `error_details`. Worker messages may mention `--list-tags`; ignore CLI wording and use the tag catalogue or tag-search endpoints.
+A job can still fail after an accepted request — generation itself, not tag selection. Poll `GET /v1/jobs/{job_uuid}` and read `error_details`. Worker messages may mention `--list-tags`; that is a **CLI-only** flag, so ignore it and use the tag catalogue endpoint.
