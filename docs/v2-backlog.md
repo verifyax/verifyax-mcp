@@ -15,7 +15,7 @@ tools do not yet expose. Each is additive — adding them is a feature, not drif
   `GenerateScenarioRequest.tag_files`, pass-through in `tools/generate-scenario.ts`, and a tool-input
   schema addition. Lowest-friction of the three and the most user-visible.
 - **`generate_scenario` → `objective_steps`** (array of `{ description, personality?, context,
-  max_rounds_per_objective?, tags? }`). Advanced, `interview`-only, `num_scenarios=1`, explicit-tags-only;
+max_rounds_per_objective?, tags? }`). Advanced, `interview`-only, `num_scenarios=1`, explicit-tags-only;
   author-supplied NPC objective steps used verbatim instead of the generated objective queue. **Gated by
   a server-side feature flag** (rejected when disabled), so wiring it up is only useful once the flag is
   generally available. Defer until then.
