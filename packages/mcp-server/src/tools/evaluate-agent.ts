@@ -98,12 +98,9 @@ export function createEvaluateAgentHandler(ctx: ToolContext) {
         intervalMs: RUN_INTERVAL_MS,
       });
 
-      let evalJobUuid =
+      // Evaluation is queued automatically (evaluate_on_complete), so the run carries the job id.
+      const evalJobUuid =
         started.evalJobUuid ?? run.evaluation_job_uuid ?? run.evaluation_jobs?.at(-1)?.uuid;
-      if (!evalJobUuid) {
-        const triggered = await ctx.client.simulations.triggerEvaluation(started.simulationUuid);
-        evalJobUuid = triggered.evaluation_job_uuid ?? triggered.job_uuid;
-      }
 
       if (!evalJobUuid) {
         throw new VerifyaxError(

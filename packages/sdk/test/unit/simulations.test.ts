@@ -116,21 +116,14 @@ describe('simulations', () => {
     await expect(client.simulations.delete('run-1')).resolves.toBeUndefined();
   });
 
-  it('triggers evaluation and fetches results', async () => {
+  it('fetches evaluation results by job uuid', async () => {
     server.use(
-      http.post(`${API_BASE}/engine/evaluate/trigger`, () =>
-        HttpResponse.json({ evaluation_job_uuid: 'eval-1' })
-      ),
       http.get(`${API_BASE}/simulations/evaluations/eval-1`, () =>
         HttpResponse.json({ overall_score: 0.82 })
       )
     );
 
-    const client = makeClient();
-    const triggered = await client.simulations.triggerEvaluation('run-1');
-    expect(triggered.evaluation_job_uuid).toBe('eval-1');
-
-    const evaluation = await client.simulations.getEvaluation('eval-1');
+    const evaluation = await makeClient().simulations.getEvaluation('eval-1');
     expect(evaluation).toMatchObject({ overall_score: 0.82 });
   });
 

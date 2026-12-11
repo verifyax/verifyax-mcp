@@ -11,7 +11,6 @@ import type {
   SimulateResponse,
   SimulationEvaluationEnvelope,
   SimulationRun,
-  TriggerEvaluationResponse,
 } from '../types.js';
 
 /** Simulation runs and evaluation. */
@@ -58,12 +57,9 @@ export class SimulationsResource {
     await this.client.request<void>('DELETE', `/simulations/${simulationUuid}`);
   }
 
-  /** Queue evaluation for a completed run (when not using evaluate_on_complete). */
-  async triggerEvaluation(simulationUuid: string): Promise<TriggerEvaluationResponse> {
-    return this.client.request<TriggerEvaluationResponse>('POST', '/engine/evaluate/trigger', {
-      body: { simulation_uuid: simulationUuid },
-    });
-  }
+  // `triggerEvaluation()` (POST /engine/evaluate/trigger) was removed: the endpoint no longer
+  // exists in the live API (confirmed 2026-12-11). Start runs with `evaluate_on_complete: true`
+  // and read `evaluation_job_uuid` off the run / simulate response instead.
 
   /** Fetch evaluation results by the run's `evaluation_job_uuid`. */
   async getEvaluation(evaluationJobUuid: string): Promise<Evaluation> {
