@@ -346,29 +346,32 @@ export interface ListRunsParams extends ListParams {
 }
 
 /**
- * Response from triggering an evaluation. `job_uuid` isn't in the spec schema
- * but some engine paths return it as a fallback for `evaluation_job_uuid`.
+ * Response from triggering an evaluation (`POST /engine/evaluate/trigger`).
+ *
+ * Typed locally rather than from the generated schema: the canonical spec no
+ * longer documents this endpoint (it was dropped when the score shortcuts were
+ * removed), but the engine still exposes it and `evaluate_agent` depends on it.
+ * Shape mirrors the last published `TriggerEvaluationResponse` schema, plus
+ * `job_uuid`, which some engine paths return as a fallback for
+ * `evaluation_job_uuid`. All fields optional (the spec schema marked none
+ * required). TODO: once the live endpoint's status is reconfirmed, either
+ * re-document it in the canonical spec (and regenerate) or migrate the flow.
  */
-export type TriggerEvaluationResponse = Schemas['TriggerEvaluationResponse'] & {
+export interface TriggerEvaluationResponse {
+  /** UUID of the newly created evaluation job to poll or download. */
+  evaluation_job_uuid?: string;
+  /** Verification run being evaluated. */
+  simulation_uuid?: string;
+  /** Engine acknowledgement status for the trigger request. */
+  status?: string;
+  /** Human-readable detail from the evaluation trigger path. */
+  message?: string;
+  /** Fallback for `evaluation_job_uuid` on some engine paths; not in any spec schema. */
   job_uuid?: string;
-};
+}
 
 /** A completed evaluation job (scores, verdicts, and progress metadata). */
 export type Evaluation = Schemas['GetEvaluationResponse'];
-
-/**
- * Scores payload from the evaluation/scores shortcut. The API returns this
- * wrapped in a `PublicSimulationScoreResponse` (`{ success, data }`) envelope;
- * the SDK resource methods unwrap it. The batch `getScores` map values share
- * this type.
- */
-export type EvaluationScores = Schemas['PublicSimulationScoreSummary'];
-
-/** Wire envelope for `GET /simulations/{id}/evaluation/scores`. */
-export type SimulationScoreEnvelope = Schemas['PublicSimulationScoreResponse'];
-
-/** Wire envelope for `GET /simulations/scores` (batch). */
-export type BatchSimulationScoresEnvelope = Schemas['PublicBatchSimulationScoresResponse'];
 
 /** Wire envelope for `GET /simulations/{id}/evaluation`. */
 export type SimulationEvaluationEnvelope = Schemas['PublicSimulationEvaluationResponse'];

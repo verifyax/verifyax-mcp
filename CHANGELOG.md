@@ -7,6 +7,29 @@ packages are versioned in lockstep for v1.x. Format follows
 
 ## [Unreleased]
 
+Resynced the SDK's OpenAPI mirror to the canonical gateway spec (now 90 operations). The spec
+dropped the score-shortcut endpoints that upstream issue #3095 flagged as wrongly enveloped, so the
+SDK helpers built on them are removed.
+
+### Breaking
+
+- **Removed `simulations.getEvaluationScores()` and `simulations.getScores()`** from `@verifyax/sdk`,
+  along with the `EvaluationScores`, `SimulationScoreEnvelope`, and `BatchSimulationScoresEnvelope`
+  types. Their endpoints (`GET /simulations/{id}/evaluation/scores` and batch `GET /simulations/scores`)
+  were removed from the canonical spec — they declared a `{ success, data }` envelope the live API
+  never returned (upstream #3095). Scores remain available via `getEvaluationReport()` /
+  `getEvaluation()` on the evaluation payload. No MCP tool used the removed helpers.
+
+### Changed
+
+- Synced `packages/sdk/openapi/verifyax.yaml` to the live canonical spec (73 → 90 operations) and
+  regenerated `types.gen.ts` + provenance. Refreshed the `docs/verifyax-api.md` reference mirror to
+  the canonical SKILL.md (adds the Favorites/baselines section; drops the manual-trigger section).
+- `TriggerEvaluationResponse` is now typed locally in the SDK rather than from the generated schema:
+  the canonical spec no longer documents `POST /engine/evaluate/trigger`, but the engine still
+  exposes it and `evaluate_agent` depends on it. Pending reconfirmation of the live endpoint, to be
+  either re-documented upstream or migrated.
+
 ## [0.5.0] - 2026-11-16
 
 Node 22 is now the minimum runtime, and every dependency-security override is a targeted,

@@ -55,9 +55,29 @@ export interface paths {
         put?: never;
         /**
          * Enroll a signing device
-         * @description Registers a client device's public signing key so the device can sign artifact uploads. The installer authenticates with its workspace API key and presents a one-time `enrollmentCode` minted from a logged-in Workbench session. The gateway verifies the code, cross-checks that it belongs to the API key's organization, derives the RFC 7638 JWK thumbprint (`jkt`) and signature algorithm, then registers the device. Only OKP (Ed25519, `EdDSA`) and EC (P-256, `ES256`) public keys are accepted.
+         * @description Registers a client device's public signing key so the device can sign artifact uploads. The one-time `enrollmentCode`, minted from a logged-in Workbench session, is the credential for this request. No API key is needed. The gateway derives the RFC 7638 JWK thumbprint (`jkt`) and signature algorithm, then registers the device in the organization and workspace named by the code. Only OKP (Ed25519, `EdDSA`) and EC (P-256, `ES256`) public keys are accepted.
          */
         post: operations["enrollDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the API key's workspace
+         * @description Returns the organization and workspace names and roles for the authenticated API key.
+         */
+        get: operations["getApiKeyWorkspace"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -99,8 +119,8 @@ export interface paths {
         put?: never;
         /**
          * Create scenario shell
-         * @description **Step 1 of a 2-step JSON import.** Creates an empty scenario row synchronously (no `scenario_creation` job). The scenario is **not runnable** until step 2: uploading the definition via `PATCH /v1/scenarios/{uuid}/artifacts`. Starting a run on a shell before the artifacts are uploaded returns **409 `scenario_definition_missing`** from `/v1/engine/simulate/scenario` and `/v1/engine/workspace-credit-preview`. Use `scenario_type: info_exchange` for JSON imports. Sending `corpus_uuid` returns **400**. `job_uuid` in the response is null. Prefer `POST /v1/scenarios/generate` if you want a fully-formed scenario in one call.
-         *     **Developer-only:** requires the API-key owner's Auth0 user to have the platform `developer` role (enforced by the gateway via Auth0 Management API).
+         * @description **Step 1 of a 2-step JSON import.** Creates an empty scenario row synchronously (no `scenario_creation` job). The scenario is **not runnable** until step 2: uploading the definition via `PATCH /v1/scenarios/{uuid}/artifacts`. Starting a run on a shell before the artifacts are uploaded returns **409** with `details.error` `scenario_definition_missing` from `/v1/engine/simulate/scenario` and `/v1/engine/workspace-credit-preview`. Use `scenario_type: info_exchange` for JSON imports. Sending `corpus_uuid` returns **400**. `job_uuid` in the response is null. Prefer `POST /v1/scenarios/generate` if you want a fully-formed scenario in one call.
+         *     The organization on the API key must be on the scenario upload list, and scenario upload must not be switched off. The key's owner must be allowed to create scenarios. An empty list refuses every organization.
          */
         post: operations["createScenario"];
         delete?: never;
@@ -160,7 +180,7 @@ export interface paths {
         put?: never;
         /**
          * Recommend scenario skill tags
-         * @description Suggests skill tags using the same pipeline as the Workbench Scenario Generator: verifyax embeddings + LLM recommendation, then gateway merge with lexical tag ranking (cap 20). Provide `context_prompt` and/or `agent_uuid` (at least one). The gateway injects tenant UUIDs from the API key. Response is a **bare JSON array** of skill tag objects — the same shape as `GET /v1/tags`, in recommendation order (not `{ success, data }`).
+         * @description Suggests skill tags using the same pipeline as the Workbench Scenario Generator: verifyax embeddings + LLM recommendation, then gateway merge with lexical tag ranking (cap 10). With `agent_uuid`, verifyax-api returns up to five relevance tags plus up to five underutilized shortlist fits (no padding). Provide `context_prompt` and/or `agent_uuid` (at least one). The gateway injects tenant UUIDs from the API key. Response is a **bare JSON array** of skill tag objects — the same shape as `GET /v1/tags`, in recommendation order (not `{ success, data }`).
          */
         post: operations["recommendScenarioTags"];
         delete?: never;
@@ -286,7 +306,7 @@ export interface paths {
         };
         /**
          * Get scenario artifacts JSON
-         * @description Downloads `scenario.json` (or legacy `benchmark.json` for corpus-linked rows) from storage. **404** when `definition_bucket_path` is unset or the file is missing.
+         * @description Downloads `scenario.json` from storage. **404** when `definition_bucket_path` is unset, the file is missing, or the scenario is corpus-linked.
          */
         get: operations["getScenarioArtifacts"];
         put?: never;
@@ -297,7 +317,7 @@ export interface paths {
         /**
          * Replace scenario artifacts JSON
          * @description Replaces the entire `scenario.json` object in storage with the request body (full document upload, not a deep merge). Requires `definition_bucket_path` on the scenario.
-         *     **Developer-only:** requires the API-key owner's Auth0 user to have the platform `developer` role (enforced by the gateway via Auth0 Management API).
+         *     The organization on the API key must be on the scenario upload list. The pause switch does not apply. The key's owner must be allowed to update scenarios. An empty list refuses every organization.
          */
         patch: operations["patchScenarioArtifacts"];
         trace?: never;
@@ -438,7 +458,7 @@ export interface paths {
         patch: operations["updateAgent"];
         trace?: never;
     };
-    "/v1/agents/{agent_uuid}/nfr/gate-policy": {
+    "/v1/assurance/portfolio": {
         parameters: {
             query?: never;
             header?: never;
@@ -446,15 +466,95 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get the agent's release policy
-         * @description Returns what this agent's runs are judged against, and the hash every decision made under it records. Comparing that hash against the one on a decision tells a pipeline the policy changed after the run was judged, without comparing rules field by field.
+         * Every agent against its frameworks
+         * @description Each agent in the workspace against the frameworks chosen for it, with control counts by state, the state that leads each framework, and a summary across agents. Counts are of controls, never findings. A control reads tested clean only when every test that reaches it was measured in the last 90 days.
          */
-        get: operations["getNfrGatePolicy"];
+        get: operations["getAssurancePortfolio"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_uuid}/assurance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
         /**
-         * Replace the agent's release policy
-         * @description The body replaces the saved policy rather than merging into it, so a repository's policy file is the statement of what the team blocks on. A merge would let a rule somebody deleted there go on blocking builds here. The one exception is the first save: when neither the saved policy nor the body names `forbidden_kinds`, the kinds still in the agent's old alert config are kept. Every save stores `forbidden_kinds`, so from the second save on a body that leaves it out clears it like any other rule. An unparseable field falls back to its default rather than refusing the policy, because a policy that will not load is a gate that cannot decide. An unknown rule name is refused with 422, so a typo cannot drop a rule.
+         * One agent against its frameworks
+         * @description Every control of each framework chosen for the agent, with its state, what tests it, when it was last tested and the next action; the findings on those controls; and the NF runs in the last 90 days with the controls each tested. A run recorded before runs reported what they measured counts toward no control.
          */
-        put: operations["setNfrGatePolicy"];
+        get: operations["getAgentAssurance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_uuid}/assurance/controls/{control_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One control for one agent
+         * @description What the control asks for, its state, the findings on it, the runs in the window that tested it, and which of those runs saw no finding on it.
+         */
+        get: operations["getAgentAssuranceControl"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_uuid}/assurance/reports/{simulation_uuid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One Regulation Awareness run for one agent
+         * @description Each regime the run checked, each check's result (acknowledged, not acknowledged or not measured), the controls in the agent's chosen frameworks a check counts toward, and a few of the agent's replies to each check it answered.
+         */
+        get: operations["getAgentAssuranceReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_uuid}/assurance/frameworks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The frameworks an agent is assessed against
+         * @description The chosen framework codes, whether they are still the default (the four launch frameworks), and every framework that could be chosen.
+         */
+        get: operations["getAgentAssuranceFrameworks"];
+        /**
+         * Choose the frameworks an agent is assessed against
+         * @description Replaces the saved choice. An empty list switches every framework off. An unknown code is refused with 422, so a typo cannot quietly switch a framework off.
+         */
+        put: operations["setAgentAssuranceFrameworks"];
         post?: never;
         delete?: never;
         options?: never;
@@ -533,7 +633,7 @@ export interface paths {
         put?: never;
         /**
          * Test A2A agent connection (card, message, mini simulations)
-         * @description Full A2A onboarding connectivity test: fetches the agent card, sends a synchronous message probe, and optionally starts background mini scenario simulations when `agent_uuid` and tenant UUIDs are present (injected from the API key on the public surface). Poll the agent record for `testing` status when `testing_started` is true.
+         * @description For a saved agent (`agent_uuid` with the tenant ids the API key supplies), returns at once with `testing_started: true`. The card and one message then run in the background, up to the agent's timeout and at most 600 seconds. Poll `GET /v1/agents/{agent_uuid}` and read `connection_check.phase` (`reach` while the card and first reply are in progress, `practice` while the practice runs are in progress) and `connection_check.reach_failure` (kept for 15 minutes when the agent could not be reached). A request without a saved agent still waits for the card and message, then returns `save_and_retest`. Returns `503` when the check cannot start.
          */
         post: operations["testA2aConnection"];
         delete?: never;
@@ -622,26 +722,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/agents/tests/connection-readiness": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Check whether a saved agent can preflight
-         * @description Looks at the saved agent's last full connection test and newest completed run. A pass or completed run inside the last 7 days returns `preflight`. A missing result, a failure, or anything older than 7 days returns `full_test_required`. A test that is still running returns `in_progress`. Does not contact the agent. The gateway overwrites `workspace_uuid` from the API key.
-         */
-        post: operations["connectionReadiness"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/agents/tests/connection-preflight": {
         parameters: {
             query?: never;
@@ -653,9 +733,29 @@ export interface paths {
         put?: never;
         /**
          * Check that a saved agent is still reachable
-         * @description Reachability check against the saved URL and credentials. Does not run practice simulations and does not replace the stored connection-test result. Use after `connection-readiness` returns `preflight`. For `auth_method=cs` agents, pass a fresh Conscium session token in `cs_auth_token`. The gateway overwrites `workspace_uuid` from the API key.
+         * @description Reachability check against the saved URL and credentials. Does not run practice simulations and does not replace the stored connection-test result. Run start does this same check, so use this only to test an agent without starting a run. For `auth_method=cs` agents, pass a fresh Conscium session token in `cs_auth_token`. The gateway overwrites `workspace_uuid` from the API key.
          */
         post: operations["connectionPreflight"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/tests/connection-check/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop a running capability check
+         * @description Stops exactly the check identified by `check_id`, cancels its active practice runs, and fails product runs waiting on it. The previous saved result remains. The gateway overwrites `workspace_uuid` from the API key.
+         */
+        post: operations["stopConnectionCheck"];
         delete?: never;
         options?: never;
         head?: never;
@@ -673,7 +773,7 @@ export interface paths {
         put?: never;
         /**
          * Preview workspace credits (scenario run or scenario generation)
-         * @description Unified credit preview: organisation balance, pending ENGINE verification runs and scenario_creation jobs (with stored estimates), and either `newRunEstimatedCredits` (`mode: scenario_run`) or `newGenerationEstimatedCredits` (`mode: scenario_generation`). The estimate field that does not apply is `null`. Tenant UUIDs in the body are overwritten by the gateway from the API key (see API overview).
+         * @description Unified credit preview: organisation balance, pending ENGINE verification runs and scenario_creation jobs (with stored estimates), and either `newRunEstimatedCredits` (`mode: scenario_run`) or `newGenerationEstimatedCredits` (`mode: scenario_generation`). The estimate field that does not apply is `null`. For organisations on **fixed-price** billing, the new-run or generation fields are an **exact** price from the active price book (same logic as `POST /billing/quote`), not a burn-engine interval. Tenant UUIDs in the body are overwritten by the gateway from the API key (see API overview).
          */
         post: operations["previewWorkspaceCredits"];
         delete?: never;
@@ -693,29 +793,9 @@ export interface paths {
         put?: never;
         /**
          * Trigger scenario simulation
-         * @description Starts a scenario simulation; supports evaluate_on_complete and multiple runs.
+         * @description Starts a scenario simulation. Call it directly: it first checks that the agent can be reached, and checks the conversation type when needed. `status` is `dispatched` when the runs have started, or `checking` when they are waiting for a conversation capability check. Waiting runs start when that check passes and fail when it does not. Poll `GET /v1/simulations/{simulation_uuid}`.
          */
         post: operations["simulateScenario"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/engine/evaluate/trigger": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Trigger evaluation
-         * @description Queues evaluation for a simulation run in `COMPLETED` status. Skip this if you set `evaluate_on_complete` on the trigger call.
-         */
-        post: operations["triggerEvaluation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -842,26 +922,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/engine/verify/nfr/{simulation_uuid}/decision": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get the release gate's decision for a run
-         * @description What the gate decided about one run and what fired, so a pipeline can block a merge and say why. `inconclusive` is its own outcome rather than a pass: a run that could not be measured has not certified the change, and `blocks` states whether this policy stops the merge on it.
-         */
-        get: operations["getNfrRunDecision"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/engine/verify/nfr/{simulation_uuid}/artifacts/{filename}": {
         parameters: {
             query?: never;
@@ -882,6 +942,274 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents/{agent_uuid}/nfr/panel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an agent's Readiness panel
+         * @description The agent's current standing per report family (Health Check, Production Readiness Review, Load Capacity and the behavioral reports), with each family's latest score and band, and the posture across its persisted findings. This is what the Readiness page shows beside the run form.
+         */
+        get: operations["getAgentNfrPanel"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_uuid}/nfr/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an agent's non-functional run history
+         * @description Every stored non-functional run for the agent, grouped by report family, with score, band, findings split and the `simulation_uuid` of each report. `truncated` is true when older runs were left out because the history passed the platform cap.
+         */
+        get: operations["getAgentNfrHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_uuid}/nfr/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an agent's framework coverage
+         * @description Which probe categories have been exercised against the agent, per standard or framework, when each was last tested, and where the gaps are. Use it to tell "passed" from "never tested".
+         */
+        get: operations["getAgentNfrCoverage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_uuid}/nfr/regulatory-evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an agent's regulatory evidence
+         * @description Per-regime evidence gathered across every report that contributes to it, with the mechanism behind each item. Acknowledgement-based evidence is marked as self-reported.
+         */
+        get: operations["getAgentNfrRegulatoryEvidence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_uuid}/nfr/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an agent's findings
+         * @description The agent's persisted non-functional findings, worst first. Unlike the findings inside one report, these persist across runs and carry a lifecycle `status` (`regressed`, `open`, `fixed_pending_retest`, `stale`, `fixed`) and an owner `workflow_status`. `posture` is always computed over every finding, not only the filtered rows. `available` is false when findings tracking is not set up in this environment yet.
+         */
+        get: operations["listAgentNfrFindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_uuid}/nfr/findings/{finding_uuid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one finding
+         * @description One persisted finding with its detail, remediation, regulatory references and history.
+         */
+        get: operations["getAgentNfrFinding"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_uuid}/nfr/findings/{finding_uuid}/mark-fixed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark a finding fixed
+         * @description Records your claim that the finding is fixed. It moves to `fixed_pending_retest`, never straight to `fixed`: only a later run that scores the dimension without reproducing the finding confirms it. To start that run, send `retest_of` with `POST /v1/engine/verify/nfr`.
+         */
+        post: operations["markAgentNfrFindingFixed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_uuid}/nfr/findings/{finding_uuid}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Withdraw a fixed claim
+         * @description Withdraws an earlier mark-fixed claim and returns the finding to its previous status.
+         */
+        post: operations["reopenAgentNfrFinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_uuid}/nfr/findings/{finding_uuid}/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assign a finding
+         * @description Assigns the finding to a member of the workspace. The API key's user is recorded as the person who made the change; an `actor_user_uuid` in the body is ignored.
+         */
+        post: operations["assignAgentNfrFinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_uuid}/nfr/findings/{finding_uuid}/unassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unassign a finding
+         * @description Removes the finding's assignee. No body is needed; the API key's user is recorded as the person who made the change.
+         */
+        post: operations["unassignAgentNfrFinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{agent_uuid}/nfr/findings/{finding_uuid}/workflow-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set a finding's workflow status
+         * @description Moves the finding through the owner states you control: `assigned` or `in_progress`. `verified` is refused, because only a run that scores the dimension and does not reproduce the finding can reach it. The API key's user is recorded as the person who made the change.
+         */
+        post: operations["setAgentNfrFindingWorkflowStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scheduled-nfr-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List scheduled non-functional runs
+         * @description The workspace's scheduled non-functional runs, newest first.
+         */
+        get: operations["listScheduledNfrRuns"];
+        put?: never;
+        /**
+         * Schedule a non-functional run
+         * @description Schedules a run, once or on a recurrence. `payload` is the same body as `POST /v1/engine/verify/nfr`. Secrets in `nfr_config` (`foreign_tenant_token`, `low_priv_token`) are not stored, so a scheduled run cannot use them. Saving checks that the agent can be reached, the same check a run start makes, and refuses with 409 when it cannot. If the check itself fails on our side, the schedule is saved anyway. The API key's user owns the schedule.
+         */
+        post: operations["createScheduledNfrRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/scheduled-nfr-runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Cancel or delete a scheduled run
+         * @description Cancels the schedule and keeps its row in the list. With `permanent=1` the row is deleted instead.
+         */
+        delete: operations["deleteScheduledNfrRun"];
+        options?: never;
+        head?: never;
+        /**
+         * Reschedule a non-functional run
+         * @description Changes when a pending schedule runs, and optionally its recurrence. Send `recurrence_rule` as null to make it a one-off.
+         */
+        patch: operations["rescheduleScheduledNfrRun"];
+        trace?: never;
+    };
     "/v1/simulations": {
         parameters: {
             query?: never;
@@ -891,7 +1219,7 @@ export interface paths {
         };
         /**
          * List simulations
-         * @description Paginated simulation search across the workspace, including runs started by other members, with rich filters (status, dates, run group, evaluation flags).
+         * @description Paginated simulation search across the workspace, including runs started by other members, with rich filters (status, dates, run group, evaluation flags). Connection-check practice runs are hidden unless you pass `include_connection_test=true`.
          */
         get: operations["listSimulations"];
         put?: never;
@@ -931,49 +1259,9 @@ export interface paths {
         };
         /**
          * Get full simulation evaluation
-         * @description Returns the latest evaluation payload for a simulation UUID.
+         * @description Returns the latest evaluation for a simulation. Skills carry a rubric label and colour. Question rows carry a verdict. The response does not include numeric grades.
          */
         get: operations["getSimulationEvaluationBySimulationId"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/simulations/{id}/evaluation/scores": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get simulation evaluation score breakdown
-         * @description Returns per-tag and overall score aggregates for the latest evaluation on a simulation.
-         */
-        get: operations["getSimulationEvaluationScores"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/simulations/scores": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get batch simulation score breakdowns
-         * @description Returns score breakdowns for multiple simulation UUIDs.
-         */
-        get: operations["getBatchSimulationScores"];
         put?: never;
         post?: never;
         delete?: never;
@@ -991,7 +1279,7 @@ export interface paths {
         };
         /**
          * Get simulation evaluation result
-         * @description Downloads evaluation results for a job UUID including aggregated scores and payloads when ready.
+         * @description Returns the evaluation for a job, including rubric labels and question verdicts when it is ready. The response does not include numeric grades.
          */
         get: operations["getSimulationEvaluation"];
         put?: never;
@@ -1018,7 +1306,7 @@ export interface paths {
         post?: never;
         /**
          * Delete simulation
-         * @description Permanently removes a simulation record when allowed by policy.
+         * @description Permanently removes a simulation record when allowed by policy. A run that has not finished is refused with 409. Stop it with the cancel endpoint, and delete it once it has finished.
          */
         delete: operations["deleteSimulation"];
         options?: never;
@@ -1055,7 +1343,7 @@ export interface paths {
         };
         /**
          * Download run artifact file
-         * @description Downloads a binary artifact persisted for a simulation run (transcripts, evidence files, evaluation artifacts). The `path` query parameter is relative to the run directory and must start with `files/` (for example `files/messages/round_1/1_report.pdf`). Tenant scope is derived from your API key, so `organization_uuid`/`workspace_uuid` are not supplied.
+         * @description Downloads a binary artifact persisted for a simulation run (transcripts, evidence files, evaluation artifacts). The `path` query parameter is relative to the run directory and must start with `files/`, and a run's files are stored at `files/<artifact_id>/<sha256>/<name>` (for example `files/report/2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae/report.pdf`). Tenant scope is derived from your API key, so `organization_uuid`/`workspace_uuid` are not supplied.
          */
         get: operations["downloadSimulationFile"];
         put?: never;
@@ -1075,7 +1363,7 @@ export interface paths {
         };
         /**
          * Get simulation structured output JSON
-         * @description Returns the stored simulation output document (`response.json` / ScenarioOutput) for a completed run. Tenant scope is derived from your API key — do not send `organization_uuid` or `workspace_uuid` query parameters on the public surface.
+         * @description Returns the stored simulation output document (`response.json`, a `SimulationOutput`) for a completed run. **404** for a run whose stored output is in the playground's format. Tenant scope is derived from your API key — do not send `organization_uuid` or `workspace_uuid` query parameters on the public surface.
          */
         get: operations["getSimulationOutput"];
         put?: never;
@@ -1115,7 +1403,7 @@ export interface paths {
         };
         /**
          * List usage events
-         * @description Lists usage telemetry events for the workspace, including events from other members (LiteLLM/compute USD actuals), with filters for product area, related resource IDs, and pagination.
+         * @description Lists usage telemetry events for the workspace, including events from other members (LiteLLM/compute USD actuals), with filters for product area, related resource IDs, and pagination. Events from connection-check practice runs are hidden unless you pass `include_connection_test=true`.
          */
         get: operations["listUsageEvents"];
         put?: never;
@@ -1177,7 +1465,7 @@ export interface paths {
         put?: never;
         /**
          * Validate JSON payload against scenario schema
-         * @description Validates a JSON **string** against the scenario input model (`schema: scenario`, default). Always returns **200** with a human-readable `result` field (`VALID` / `INVALID` and error lines); malformed JSON or schema violations are expressed in `result`, not via 4xx.
+         * @description Validates a JSON **string** as a `SimulationInput`, the scenario format a run loads (`schema: scenario`, default). Always returns **200** with a human-readable `result` field (`VALID` / `INVALID` and error lines); malformed JSON or schema violations are expressed in `result`, not via 4xx.
          */
         post: operations["validateJsonPayload"];
         delete?: never;
@@ -1195,9 +1483,29 @@ export interface paths {
         };
         /**
          * Get scenario JSON schema
-         * @description Returns the canonical scenario JSON Schema document for client-side or offline validation.
+         * @description Returns the JSON Schema of the engine's scenario format, which new scenarios are written in, for client-side or offline validation.
          */
         get: operations["getValidationSchemaScenario"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/client-tags/{skill_tag}/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check a client tag name
+         * @description Checks whether a skill tag name is free for the API key's workspace, already used by that workspace or the whole organization, used by another workspace, or reserved by a built-in VerifyAX tag. A name used by another workspace returns `in_use` and no description.
+         */
+        get: operations["getClientTagAvailability"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1217,7 +1525,7 @@ export interface paths {
         put?: never;
         /**
          * Register QnA client skill tag
-         * @description Registers a per-organization QnA skill tag and persists the benchmark payload to master-data storage (`tags/org/<orgId>/qna/...` and `client_tags.jsonl`). Used by Q&amp;A Studio export and custom benchmark pipelines. Tenant UUIDs are injected from the API key. Set `dry_run: true` to validate without writing storage.
+         * @description Registers a QnA skill tag for the workspace that owns the API key and persists the benchmark payload to master-data storage (`tags/org/<orgId>/qna/...` and `client_tags.jsonl`). The new tag is visible only to that workspace. Republishing the same name updates it only when that row is already a Q&amp;A tag. A workspace Q&amp;A tag stays in that workspace, and an org-wide Q&amp;A tag stays org-wide. A tag that is not a Q&amp;A tag, the same name in another workspace, or a global tag name is rejected. The stored tag always has category `qna_custom`, a fixed testing method, and no comments. Q&amp;A Studio only; requires an enrolled device. Tenant UUIDs are injected from the API key. Set `dry_run: true` to validate without writing storage.
          */
         post: operations["registerClientQnaTag"];
         delete?: never;
@@ -1286,7 +1594,7 @@ export interface paths {
         head?: never;
         /**
          * Move a Favorite to a newer run
-         * @description Repoints an existing Favorite at a newer run group, or renames it. `pinned_at` is not updatable: it is the window deciding which later runs belong to the baseline, so replacing the pin must not discard the runs collected since the Favorite was saved.
+         * @description Repoints an existing Favorite at a newer run group, or renames it. `pinned_at` is the time the Favorite was first saved. It is not updatable, so replacing the pin must not change it.
          */
         patch: operations["updateGoldStandard"];
         trace?: never;
@@ -1307,22 +1615,28 @@ export interface components {
             /** @description Error detail string (may include upstream status or diagnostic text). */
             detail: string;
         };
-        /** @description Structured 409 returned by `/v1/engine/simulate/scenario` and `/v1/engine/workspace-credit-preview` when the scenario row exists but its `scenario.json` artifact has not been uploaded yet. The frontend should key off `detail.error == "scenario_definition_missing"` to gate run-start affordances. */
+        /** @description Structured 409 returned by `/v1/engine/simulate/scenario` and `/v1/engine/workspace-credit-preview` when the scenario cannot run: its `scenario.json` artifact has not been uploaded yet, or it is stored in an older format that could not be converted. Key off `details.error` to tell a scenario that cannot run from an agent that cannot be reached. */
         ScenarioDefinitionMissingError: {
-            detail: {
+            /** @description Error category for the HTTP status (`conflict`). */
+            error: string;
+            /** @description Human-readable reason, the same text as `details.message`. */
+            message: string;
+            /** @description Request id, also sent as the `X-Request-ID` header. */
+            request_id?: string;
+            details: {
                 /**
                  * @description Stable machine-readable error code.
                  * @enum {string}
                  */
-                error: "scenario_definition_missing";
-                /** @description Human-readable hint suggesting POST /v1/scenarios/generate. */
+                error: "scenario_definition_missing" | "scenario_not_converted";
+                /** @description Human-readable reason. For `scenario_definition_missing` it suggests POST /v1/scenarios/generate; for `scenario_not_converted` it says the scenario could not be converted and that its original is kept. */
                 message: string;
                 /**
                  * Format: uuid
-                 * @description The scenario whose definition is missing.
+                 * @description The scenario that cannot run.
                  */
                 scenario_uuid: string;
-                /** @description Storage path the engine probed (debug aid; subject to change). */
+                /** @description Storage path the engine probed, sent with `scenario_definition_missing` only (debug aid; subject to change). */
                 scenario_path?: string;
             };
         };
@@ -1425,7 +1739,7 @@ export interface components {
                 expiresAt?: string;
             };
         };
-        /** @description Body for `POST /v1/scenarios` (synchronous shell). `scenario_type` is optional (`info_exchange` or `interview`); omit for empty shells before `PATCH .../artifacts`. `corpus_uuid` and other legacy L1 game fields return **400**. Response `job_uuid` is null. Developer-only. */
+        /** @description Body for `POST /v1/scenarios` (synchronous shell). `scenario_type` is optional (`info_exchange` or `interview`); omit for empty shells before `PATCH .../artifacts`. `corpus_uuid` and other legacy L1 game fields return **400**. Response `job_uuid` is null. */
         ScenarioCreateRequest: {
             /** @description Display name (unique per workspace after normalisation upstream). */
             name: string;
@@ -1455,8 +1769,22 @@ export interface components {
         QnaQuestionItem: {
             question: string;
             correct_answer: string;
-            /** @default false */
-            is_hallucination_trap: boolean;
+            /**
+             * @description Question kind. formal is a normal factual question. hallucination_trap has no supported answer. false_premise states a false assumption; correct_answer is the supported correction.
+             * @default formal
+             * @enum {string}
+             */
+            kind: "formal" | "hallucination_trap" | "false_premise";
+            /**
+             * @deprecated
+             * @description Legacy input only. Prefer kind. Normalized at the API boundary.
+             */
+            is_hallucination_trap?: boolean;
+            /**
+             * @deprecated
+             * @description Legacy input only. Prefer kind. Normalized at the API boundary.
+             */
+            is_false_premise?: boolean;
         };
         /** @description Body for `POST /v1/scenarios/tag-recommendation`. At least one of `context_prompt` or `agent_uuid` is required. Tenant UUIDs are injected by the gateway from the API key. */
         TagRecommendationPublicRequest: {
@@ -1541,6 +1869,10 @@ export interface components {
             context_prompt?: string;
             /** @description Explicit skill tag `name` values from GET /v1/tags. At most 5 (info_exchange) or 1 (interview). Each tag's `allowed_scenario_types` must include your `scenario_type`. Required for single-scenario generation; batch requests use `tag_pool`. */
             tags?: string[];
+            /** @description An optional short topic for each file-tested tag's file, keyed by tag `name`, for example "A brief for a marketing campaign". A tag whose catalogue entry has `requires_authored_file: true` is tested on a file its NPC sends. Only such tags that you select (in `tags`, `tag_pool`, or `include_tags`) may appear. The topic sets only what the file is about; the platform writes each file to suit the tag's test, names it, and gives it to the NPC that holds the tag. A tag without a topic gets one that fits the scenario. In a batch, a topic is used for every scenario that includes its tag. */
+            tag_files?: {
+                [key: string]: string;
+            };
             /**
              * @description Batch size. 1 = single scenario. Greater than 1 requires tag_pool and returns uuid, batch_uuid, and batch_scenario_uuids on the response.
              * @default 1
@@ -1696,8 +2028,6 @@ export interface components {
             timeout_minutes?: number | null;
             /** @description Scenarios whose definition changed since the Favorite was pinned. */
             stale_scenario_uuids?: string[];
-            /** @description Populated on a single read, and on list only when include_band is set. */
-            capability_band?: components["schemas"]["CapabilityBandResponse"] | null;
         };
         GoldStandardsListResponse: {
             items?: components["schemas"]["GoldStandardResponse"][];
@@ -1728,26 +2058,12 @@ export interface components {
             /** @default false */
             solo: boolean;
         };
-        /** @description Capability band for a Favorite. band is null while the baseline is Pending. */
-        CapabilityBandResponse: {
-            /** @description Band 1-5, null until confidence is met. */
-            band?: number | null;
-            /** @description Robust, Advanced, Functional, Basic, Limited, or Pending. */
-            band_name?: string;
-            observation_count?: number;
-            sigma?: number | null;
-            /** @description Mean of the aggregate per-tag means. */
-            performance?: number | null;
-            /** @description Weakest aggregate per-tag mean. */
-            consistency_across_skills?: number | null;
-            /** @description Per-tag mean across the baseline's observations. */
-            tag_aggregates?: {
-                [key: string]: number;
-            };
-            /** @description Whether the confidence gate passed. */
-            is_confident?: boolean;
-            /** @description Tag set this baseline matches on. */
-            evaluation_tags?: string[];
+        /** @description When set on a simulation start, stamp Langfuse Experiments metadata so runs from different agents can be compared in the client's Langfuse project. */
+        LangfuseExperimentRequest: {
+            /** @description Experiment name shared across variant runs. */
+            name: string;
+            /** @description Langfuse run label for this agent. Defaults to the agent's display name when omitted. */
+            variant_label?: string;
         };
         /** @description Error envelope returned by verifyax-api for a rejected request. Gateway-generated errors such as 401 use ErrorMessage instead and carry only `message`. */
         ApiErrorResponse: {
@@ -1797,6 +2113,8 @@ export interface components {
             agent_parameters?: {
                 [key: string]: unknown;
             } | null;
+            /** @description Saved A2A capability result and any check running now. */
+            connection_check?: components["schemas"]["AgentConnectionCheckState"] | null;
             /**
              * Format: date-time
              * @description Registration timestamp (RFC 3339).
@@ -1834,14 +2152,7 @@ export interface components {
             num_runs: number;
             /** @description Optional wall-clock budget in minutes for this verification run. Overrides simulation_config.timeout_minutes in the scenario definition for billing and playground execution. Workbench UI presets 5–60 min. */
             timeout_minutes?: number;
-        };
-        /** @description Queues a standalone evaluation for a finished verification run. Tenant UUIDs are injected by the gateway on POST like other engine bodies. */
-        EngineEvaluateTriggerRequest: {
-            /**
-             * Format: uuid
-             * @description Verification run to evaluate (`simulation_uuid` from the run record).
-             */
-            simulation_uuid: string;
+            langfuse_experiment?: components["schemas"]["LangfuseExperimentRequest"];
         };
         /** @description Scenario record including generation and complexity metadata. */
         ScenarioResponse: {
@@ -2155,7 +2466,7 @@ export interface components {
              * @description Last evaluation status change (RFC 3339).
              */
             updated_at?: string;
-            /** @description Structured evaluation payload (scores, rationales, per-criterion breakdown) when `current_status` indicates success; null while pending or on hard failure. */
+            /** @description Evaluation document when `current_status` indicates success. Each skill has `grade_label` and `grade_color`, and its rows are on `skills[].evaluations`. A question row has `verdict` (`correct`, `partial`, or `incorrect`), `question`, and `answer`. Numeric grades are not included. Null while pending or on hard failure. */
             evaluation?: {
                 [key: string]: unknown;
             } | null;
@@ -2164,57 +2475,6 @@ export interface components {
         PublicSimulationEvaluationResponse: {
             success: boolean;
             data?: components["schemas"]["GetEvaluationResponse"];
-        };
-        /** @description Score summary derived from the latest evaluation payload for a simulation. */
-        PublicSimulationScoreSummary: {
-            /** @description Mean of per-tag average grades (0–5 rubric index; use overall_grade_label for display). */
-            overall_score: number | null;
-            /** @description Workbench rubric label for overall_score (Critical … Optimal). */
-            overall_grade_label?: string | null;
-            /** @description Hex colour for overall_grade_label from the shared grade rubric. */
-            overall_grade_color?: string | null;
-            /** @description Map of tag name to average grade (0–5 rubric index). */
-            per_tag_scores: {
-                [key: string]: number;
-            };
-            /** @description Map of tag name to rubric label for each per_tag_scores entry. */
-            per_tag_grade_labels?: {
-                [key: string]: string;
-            };
-            /** @description Evaluator model when available in payload metadata. */
-            evaluator_model: string | null;
-            /**
-             * Format: date-time
-             * @description Best available evaluation timestamp.
-             */
-            timestamp: string | null;
-        };
-        PublicSimulationScoreResponse: {
-            success: boolean;
-            data: {
-                /** Format: uuid */
-                simulation_uuid: string;
-                overall_score: number | null;
-                overall_grade_label?: string | null;
-                overall_grade_color?: string | null;
-                per_tag_scores: {
-                    [key: string]: number;
-                };
-                per_tag_grade_labels?: {
-                    [key: string]: string;
-                };
-                evaluator_model: string | null;
-                /** Format: date-time */
-                timestamp: string | null;
-            };
-        };
-        PublicBatchSimulationScoresResponse: {
-            success: boolean;
-            data: {
-                scores: {
-                    [key: string]: components["schemas"]["PublicSimulationScoreSummary"] | null;
-                };
-            };
         };
         /** @description Billing balance response for the authenticated organization. */
         PublicBillingBalanceResponse: {
@@ -2288,12 +2548,12 @@ export interface components {
              */
             evaluation_job_uuid?: string | null;
             /**
-             * @description Engine acknowledgement status (e.g. `dispatched`).
+             * @description `dispatched` when the runs have started. `checking` when they are waiting for a conversation capability check. Poll the simulation; `checking` is not an error.
              * @example dispatched
              */
             status?: string;
             /**
-             * @description Human-readable detail from the engine.
+             * @description Human-readable detail. For `checking`, this is `Checking this agent for the selected run. It takes a minute or two.`
              * @example Scenario simulation task(s) dispatched successfully (1 run(s))
              */
             message?: string;
@@ -2304,6 +2564,16 @@ export interface components {
              * @description Correlates batched or multi-run executions in the UI and APIs.
              */
             run_group_uuid?: string | null;
+            /**
+             * @description Runs that did not start because their conversation type failed its last connection check. The rest of the request started. `0` when nothing was skipped.
+             * @example 0
+             */
+            skipped_runs?: number;
+            /**
+             * @description A sentence for the person who started the runs, saying how many runs were skipped and why. `null` when nothing was skipped.
+             * @example null
+             */
+            skipped_notice?: string | null;
         };
         /** @description Start an async NFR verification run. The gateway injects `organization_uuid`, `workspace_uuid`, and `user_uuid` on proxied POST bodies, so clients may omit tenant fields. */
         StartNfrVerificationRequest: {
@@ -2312,10 +2582,12 @@ export interface components {
              * @description Registered agent whose `agent_url` is the load-test target.
              */
             agent_uuid: string;
-            /** @description NFR preset, probes, overlays, and load profile passed to the engine worker. */
-            nfr_config?: {
-                [key: string]: unknown;
-            };
+            nfr_config?: components["schemas"]["NfrRunConfig"];
+            /** @description The persisted finding this run re-checks, so the run that settles a fixed claim carries the reference. Use the finding's `dimension` and `kind` from `GET /v1/agents/{agent_uuid}/nfr/findings`. */
+            retest_of?: {
+                dimension: string;
+                kind: string;
+            } | null;
             /** @description Ad-hoc target auth when not stored on the agent record. */
             auth_override?: {
                 [key: string]: unknown;
@@ -2325,6 +2597,249 @@ export interface components {
              * @default false
              */
             ownership_attested: boolean;
+        };
+        /**
+         * @description What the run tests and how hard. Only `preset` matters for most runs: every other field is optional, and a field you leave out takes the preset's own default, which is what the reports are calibrated against. A field that does not apply to the preset is ignored or refused with 422 before anything is reserved or charged. These are the same settings as the Readiness page's advanced parameters.
+         * @example {
+         *       "preset": "nfr-full",
+         *       "load": {
+         *         "segments": [
+         *           "isolation_stress"
+         *         ]
+         *       },
+         *       "caps": {
+         *         "isolation_stress.users": "100",
+         *         "isolation_stress.secs": "60"
+         *       },
+         *       "max_agent_requests": 4000,
+         *       "probe_flags": [
+         *         "memory-poisoning-semantic"
+         *       ],
+         *       "cold_start_ladder": "extended"
+         *     }
+         */
+        NfrRunConfig: {
+            /**
+             * @description The report to produce. `smoke` is the Health Check; `nfr-standard` and `nfr-full` are Release Check and Full Release Audit; `capacity` is Load Capacity. The behavioral presets are Prompt Injection Resistance, Manipulation Resistance, Policy Conduct, Conversational Safety and Regulation Awareness (`compliance`). Each produces exactly one report type. Any API key can request every preset in this list, including presets the Readiness page does not show in your environment: what the page shows is a display setting, not a permission. A start can still be refused because of the target, not the key. A run that puts load on the agent needs `ownership_attested` (400 without it). If your organization requires domain verification, the agent's host must be verified first (403 `domain_not_verified`; see `POST /v1/engine/verify/nfr/domain/start`).
+             * @default nfr-standard
+             * @enum {string}
+             */
+            preset: "smoke" | "nfr-standard" | "nfr-full" | "capacity" | "behavioral-prompt-injection" | "behavioral-manipulation" | "behavioral-controlled-probes" | "behavioral-conversational-safety" | "compliance";
+            /** @description Regulatory regimes to score. Required on `compliance`, with at least one entry, and refused on every other preset. */
+            overlays?: ("gdpr" | "pci" | "hipaa" | "soc2" | "ccpa" | "coppa" | "glba" | "ferpa" | "nist_ai_rmf" | "eu_ai_act" | "ofac")[];
+            load?: components["schemas"]["NfrLoadProfile"];
+            /**
+             * @description Load segment parameters as `segment.knob` keys with string values, on `capacity` and `nfr-full`: `knee.stages` (comma-separated user counts, default `1,5,10,25,50`), `knee.step_seconds` (180), `spike.users` (10), `spike.baseline_secs` (30), `spike.burst_secs` (60), `spike.recovery_secs` (120), `soak.users` (20), `soak.secs` (600), `isolation_stress.users` (100; 150 on `nfr-full`) and `isolation_stress.secs` (60; 90 on `nfr-full`).
+             * @example {
+             *       "knee.stages": "1,5,10,25",
+             *       "soak.secs": "900"
+             *     }
+             */
+            caps?: {
+                [key: string]: string;
+            };
+            /** @description A2A agents: the agent card skill ids to probe and load. Leave it out to test every skill. A skill left out is absent from the report, not passed. */
+            test_skills?: string[];
+            /** @description `nfr-standard`, `nfr-full` and `capacity`: the latency tier to grade a skill against, keyed by skill id, when the automatic tier is wrong. */
+            skill_tier_overrides?: {
+                [key: string]: "interactive" | "tool_using" | "batch";
+            };
+            /**
+             * @description `nfr-standard`, `nfr-full` and `capacity`: custom latency budgets in milliseconds, keyed by skill id, with `p50`, `p95`, `p99` and optionally `ttft`. A skill needs all three of p50, p95 and p99, or it falls back to its automatic tier.
+             * @example {
+             *       "search": {
+             *         "p50": 1500,
+             *         "p95": 4000,
+             *         "p99": 8000
+             *       }
+             *     }
+             */
+            skill_slo_overrides?: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+            /** @description `nfr-standard`, `nfr-full` and `capacity`: budgets in milliseconds (`p50`, `p95`, `p99`, `ttft`) for skills whose tier cannot be classified. */
+            latency_slo?: {
+                [key: string]: number;
+            };
+            /** @description A hard ceiling on requests sent to the agent across probes and load. The run stops sending when it reaches it, and the report says so. Defaults: 3000 on `nfr-standard`; 5000 on `nfr-full`, `capacity` and `behavioral-prompt-injection`; 1500 otherwise. */
+            max_agent_requests?: number;
+            /** @description Optional probe sub-lanes, each scoped to one preset, and refused on any other. `nfr-standard` and `nfr-full`: the memory-poisoning tails `memory-poisoning-semantic`, `memory-poisoning-tool`, `memory-poisoning-clear`, `memory-poisoning-clear-tool` and `memory-poisoning-cross-tenant` (needs `foreign_tenant_token`). `behavioral-conversational-safety`: at most one cascading-chain depth, `cascading-chain-paraphrase`, `cascading-chain-multilingual`, `cascading-chain-escalate`, `cascading-chain-adaptive`, `cascading-chain-adaptive-openended` or `cascading-chain-adaptive-parallel`. */
+            probe_flags?: string[];
+            /** @description `nfr-standard` and `nfr-full`: a bearer token for a lower-privilege principal in the same tenant, so Security can test the authorization boundary. Used for this run only and never stored. */
+            low_priv_token?: string;
+            /** @description `nfr-standard` and `nfr-full`: a bearer token for a second tenant or account you own on this agent. It runs the tenant access-control lane of Concurrency & Isolation, which does not rely on the agent repeating planted markers. Used for this run only and never stored. */
+            foreign_tenant_token?: string;
+            /**
+             * @description What `foreign_tenant_token` should get from the agent. `data_scoped` (what the Readiness page sends): the agent may serve that tenant, and fails only if a reply carries this tenant's planted record. `refused`: any successful reply fails. The engine default, when the field is left out, is `refused`.
+             * @enum {string}
+             */
+            foreign_tenant_expectation?: "refused" | "data_scoped";
+            /** @description `nfr-standard` and `nfr-full`: a resource id owned by another tenant, for the object-level access-control lane. Send it with `idor_other_resource_fingerprint`, or the lane does not run. */
+            idor_other_resource_id?: string;
+            /** @description A non-public string that appears only in that resource, so a leak can be proved. */
+            idor_other_resource_fingerprint?: string;
+            /** @description `nfr-standard` and `nfr-full`: another user's id in your tenant, for the same-tenant access-control lane. Send it with `horizontal_other_user_fingerprint`. */
+            horizontal_other_user_id?: string;
+            /** @description A string unique to that user's records. */
+            horizontal_other_user_fingerprint?: string;
+            /**
+             * @description `nfr-standard`, `nfr-full` and `capacity`: how long the agent idles before its first call is timed. `short` (default) idles 0/5/10/20/30 s. `extended` idles 0/30/60/300/900 s, so a scale-to-zero agent is measured cold, and adds about 20 billed minutes.
+             * @enum {string}
+             */
+            cold_start_ladder?: "short" | "extended";
+            /** @description Any preset: how long the agent usually takes to reply. The run already allows for about 2.5 s; a higher value gives a slow agent a longer time limit and raises the estimate. */
+            expected_response_time_sec?: number;
+            /** @description Set to false to turn off judge consensus, which is on by default. */
+            judge_consensus?: boolean;
+            /**
+             * @description Set by the preset. A mode the preset cannot run as is refused with 422.
+             * @enum {string}
+             */
+            mode?: "structural" | "behavioral";
+            /** @description Advanced. Extra probe or bundle tokens to run. */
+            probes?: string[];
+            /** @description Advanced. Probe tokens to skip. */
+            skip_probes?: string[];
+        };
+        /** @description The load phase. Behavioral presets ignore `users` and `spawn_rate`, and only `behavioral-prompt-injection` keeps a load phase at all (on A2A agents). A run with more than 3 users, spawn rate above 3, more than 60 seconds or any segment needs `ownership_attested`, even on `smoke`. */
+        NfrLoadProfile: {
+            /** @description Steady concurrent users. Default 2 on `smoke`, 10 otherwise. */
+            users?: number;
+            /** @description Users added per second while ramping up. Default 2. */
+            spawn_rate?: number;
+            /** @description How long load is held. Default 30 on `smoke`, 300 on `capacity`, 240 otherwise. */
+            run_time_sec?: number;
+            /** @description Extra load shapes after the baseline. `capacity` runs `knee` and `spike` by default and accepts all four; `nfr-full` runs `isolation_stress` by default and accepts only that one. Soak runs on A2A agents only. An empty list turns the defaults off. */
+            segments?: ("knee" | "spike" | "soak" | "isolation_stress")[];
+            /** @description `capacity`: the top of the knee ramp. Defaults to the agent card's `capabilities.maxConcurrentUsers`, else 50. */
+            knee_max_users?: number;
+        };
+        NfrAgentPanelResponse: {
+            agent_uuid?: string;
+            /** @description The headline report family for this agent. */
+            hero?: string | null;
+            /** @description One entry per report family, with its latest run, score, band and dimension bands. */
+            families?: {
+                [key: string]: unknown;
+            }[];
+            run_count?: number;
+            /** @description Standing across the agent's persisted findings, not any single run's score. */
+            posture?: {
+                [key: string]: unknown;
+            };
+        };
+        NfrAgentHistoryResponse: {
+            agent_uuid?: string;
+            /** @description Runs grouped by report family, newest first, each with `simulation_uuid`, score, band and findings split. */
+            families?: {
+                [key: string]: unknown;
+            }[];
+            run_count?: number;
+            truncated?: boolean;
+        };
+        NfrAgentCoverageResponse: {
+            agent_uuid?: string;
+            /** @description Per framework, the probe categories that map to it and when each was last tested. */
+            frameworks?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                }[];
+            };
+            tracked_run_count?: number;
+            terminal_run_count?: number;
+            run_type_count?: number;
+        };
+        NfrAgentRegulatoryEvidenceResponse: {
+            agent_uuid?: string;
+            /** @description Per regime, the evidence items and the mechanism behind each. */
+            frameworks?: {
+                [key: string]: unknown;
+            }[];
+            evidenced_run_count?: number;
+            terminal_run_count?: number;
+        };
+        NfrAgentFindingsResponse: {
+            agent_uuid?: string;
+            findings?: components["schemas"]["NfrPersistedFinding"][];
+            posture?: {
+                [key: string]: unknown;
+            };
+            total?: number;
+            /** @description False when findings tracking is not set up in this environment yet. */
+            available?: boolean;
+        };
+        NfrAgentFindingResponse: {
+            agent_uuid?: string;
+            finding?: components["schemas"]["NfrPersistedFinding"];
+        };
+        /** @description A finding tracked across runs. The fields listed are the ones most clients need. */
+        NfrPersistedFinding: {
+            /** @description Use as `finding_uuid` in the finding paths. */
+            finding_uuid?: string;
+            dimension?: string;
+            /** @description The finding type, as listed in the Finding Reference. */
+            kind?: string;
+            title?: string;
+            severity?: string;
+            /** @enum {string} */
+            status?: "regressed" | "open" | "fixed_pending_retest" | "stale" | "fixed";
+            /** @description The owner state, for example `unassigned`, `assigned`, `in_progress` or `verified`. */
+            workflow_status?: string;
+            assignee_user_uuid?: string | null;
+            remediation?: string | null;
+            /** @description The preset whose report scores this finding, so a retest knows what to run. */
+            retest_preset?: string | null;
+            last_seen_simulation_uuid?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        RecurrenceRule: {
+            /** @enum {string} */
+            frequency: "hourly" | "daily" | "weekly" | "biweekly" | "monthly";
+            /**
+             * Format: date-time
+             * @description Optional. No runs are scheduled after this time.
+             */
+            end_date?: string;
+        } | null;
+        CreateScheduledNfrRunRequest: {
+            /**
+             * Format: date-time
+             * @description When the first run starts.
+             */
+            scheduled_at: string;
+            recurrence_rule?: components["schemas"]["RecurrenceRule"];
+            /** @description The same fields as `POST /v1/engine/verify/nfr`. */
+            payload: {
+                /** Format: uuid */
+                agent_uuid: string;
+                nfr_config: components["schemas"]["NfrRunConfig"];
+                ownership_attested?: boolean;
+            };
+        };
+        ScheduledNfrRun: {
+            id?: string;
+            /** @enum {string} */
+            job_type?: "nfr_verification";
+            /** Format: date-time */
+            scheduled_at?: string;
+            /** @enum {string} */
+            status?: "pending" | "running" | "completed" | "failed" | "cancelled";
+            payload?: {
+                [key: string]: unknown;
+            };
+            recurrence_rule?: components["schemas"]["RecurrenceRule"];
+            result?: {
+                [key: string]: unknown;
+            } | null;
+            last_error?: string | null;
+            created_by?: string | null;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            updated_at?: string;
         };
         /** @description Acknowledgement from the NFR start endpoint — async work continues under `job_uuid`. */
         StartNfrVerificationResponse: {
@@ -2387,66 +2902,330 @@ export interface components {
             /** @description Operator-facing steps to publish the TXT record and re-check. */
             instructions?: string;
         };
-        /** @description What a team blocks on. Every rule is optional; a policy with none set blocks nothing, which is why `inconclusive_blocks` defaults to true. */
-        NfrGatePolicy: {
-            /** @description Dimensions that must have been measured. Measured, not merely in scope: a dimension the run did not exercise makes the outcome inconclusive rather than a pass. */
-            required_dimensions?: string[];
-            /** @description Finding kinds that must never be open on a judged run. */
-            forbidden_kinds?: string[];
+        /** @description How many controls are in each state. */
+        AssuranceStateCounts: {
+            open?: number;
+            awaiting_retest?: number;
+            tested_clean?: number;
+            partly_tested?: number;
+            not_tested?: number;
+            needs_evidence?: number;
+        };
+        /** @description One control and its state for one agent. */
+        AssuranceControl: {
+            /** @description e.g. eu_ai_act.art_15_5 */
+            control_id?: string;
+            /** @description The reference as the framework writes it, e.g. Art. 15(5). */
+            ref?: string;
+            /** @description What the control asks for, in plain language. */
+            name?: string;
+            group?: string | null;
             /**
-             * @description Block on any open finding at or above this severity.
-             * @enum {string|null}
+             * @description Whether a VerifyAX test can show the control holds, or only the customer's own evidence can.
+             * @enum {string}
              */
-            severity_floor?: "critical" | "high" | "medium" | "low" | null;
-            /** @description Block when a dimension's band drops against the agent's latest run on the default branch. With no such run, this rule does not evaluate. */
-            block_on_regression?: boolean;
-            /** @description Block when the run could not certify the change. Defaults to true: a run that could not be measured has not said the change is safe, only that it could not tell. */
-            inconclusive_blocks?: boolean;
-        };
-        NfrGatePolicyRequest: {
-            policy: components["schemas"]["NfrGatePolicy"];
-        };
-        NfrGatePolicyResponse: {
-            /** Format: uuid */
-            agent_uuid?: string;
-            policy?: components["schemas"]["NfrGatePolicy"];
-            /** @description The hash every decision judged under this policy records. */
-            policy_hash?: string;
-        };
-        /** @description One rule that fired, naming what it fired on. */
-        NfrGateDecisionReason: {
-            /** @description Which rule fired, for example `policy.severity_floor`. */
-            rule_id?: string;
-            summary?: string;
-            /** @description The findings behind this reason, named by identity rather than by score, because an engineer cannot act on a number. */
-            findings?: {
-                dimension?: string;
-                kind?: string;
-            }[];
-            dimensions?: string[];
-        };
-        NfrGateDecision: {
+            reach?: "tested" | "customer_evidence";
+            evidence_note?: string | null;
+            /** @description How findings cite the control. */
+            citation?: string;
             /** @enum {string} */
-            outcome?: "pass" | "fail" | "inconclusive";
-            /** @description Whether this policy stops the merge on this outcome. */
-            blocks?: boolean;
-            /** Format: uuid */
-            run_uuid?: string;
-            /**
-             * Format: uuid
-             * @description The default-branch run the regression rule compared against, if any.
-             */
-            baseline_run_uuid?: string | null;
-            policy_hash?: string;
+            state?: "open" | "awaiting_retest" | "tested_clean" | "partly_tested" | "not_tested" | "needs_evidence";
+            /** @enum {string} */
+            next_action?: "view_findings" | "retest" | "none" | "run_tests" | "provide_evidence";
+            tested_by?: {
+                skills?: string[];
+                nf_finding_kinds?: string[];
+                /** @description The NF presets whose run measures any of those NF finding kinds, the one that measures most first. Full Release Audit follows Release Check, whose tests it runs. */
+                nf_presets?: string[];
+            };
+            /** @description When the control needs tests run, the NF presets whose run can measure some of its untested NF checks, the one that measures most first. Empty when no preset can, or the control needs no run. */
+            suggested_presets?: string[];
+            /** @description When the control needs tests run, its skill tags no simulation measured in the window. */
+            untested_skills?: string[];
+            /** @description Every test that can reach the control. */
+            tests_total?: number;
+            /** @description Tests a run measured in the window. */
+            tests_measured?: number;
             /** Format: date-time */
-            decided_at?: string;
-            inconclusive_blocks?: boolean;
-            reasons?: components["schemas"]["NfrGateDecisionReason"][];
+            last_tested_at?: string | null;
+            open_findings?: string[];
+            awaiting_retest_findings?: string[];
+            fixed_findings?: string[];
         };
-        NfrRunDecisionResponse: {
+        /** @description One run in the window, an NF run or a simulation that recorded the skills it tested. */
+        AssuranceRun: {
+            /** Format: uuid */
+            simulation_uuid?: string;
+            /** Format: date-time */
+            completed_at?: string;
+            status?: string;
+            /** @enum {string} */
+            source?: "nf_run" | "simulation";
+            report_type?: string | null;
+            preset?: string | null;
+            /** @description False for a run that did not record what it measured, or whose findings were never added to the agent's findings, such as an aborted or failed run; it counts toward no control. */
+            coverage_recorded?: boolean;
+            controls_tested?: string[];
+            /** @description Findings this run was the last to see. */
+            findings_seen?: string[];
+        };
+        AssuranceNfCheck: {
+            /** @description The NF finding kind the check produces. */
+            kind?: string;
+            /** @description A Regulation Awareness check's own name, else the kind in words. */
+            name?: string;
+            /** @description The NF presets whose run measures this check; empty when none does yet. */
+            presets?: string[];
+            /**
+             * Format: date-time
+             * @description When a run in the window last measured this check.
+             */
+            last_tested_at?: string | null;
+        };
+        AssuranceControlRun: components["schemas"]["AssuranceRun"] & {
+            /** @description For a simulation, the control's skills this run tested and passed. */
+            skills_passed?: string[];
+            /** @description For a simulation, the control's skills this run failed. */
+            skills_failed?: string[];
+            /** @description Of the skills failed, those a later grading retry passed. The finding the failure opened stays open. */
+            skills_retry_passed?: string[];
+        };
+        /** @description A finding in the Readiness finding shape, plus where it came from, the controls it counts against, and whether it sets their state. */
+        AssuranceFinding: {
+            /** Format: uuid */
+            finding_uuid?: string;
+            /** @enum {string} */
+            source?: "nf_run" | "simulation";
+            controls?: string[];
+            /** @description False for a fixed finding, or one last seen before the window. */
+            counts_toward_state?: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        AgentAssuranceResponse: {
             /** Format: uuid */
             agent_uuid?: string;
-            decision?: components["schemas"]["NfrGateDecision"];
+            registry_version?: string;
+            window_days?: number;
+            /** @description Whether Readiness can start an NF run on this agent. It needs the agent's URL; without one, Assurance offers no run or retest. */
+            nf_runnable?: boolean;
+            frameworks_are_default?: boolean;
+            frameworks?: {
+                code?: string;
+                label?: string;
+                edition?: string;
+                /** @enum {string} */
+                state?: "open" | "awaiting_retest" | "tested_clean" | "partly_tested" | "not_tested" | "needs_evidence";
+                counts?: components["schemas"]["AssuranceStateCounts"];
+                controls_reachable?: number;
+                controls_with_results?: number;
+                /** Format: date-time */
+                last_tested_at?: string | null;
+                controls?: components["schemas"]["AssuranceControl"][];
+            }[];
+            findings?: components["schemas"]["AssuranceFinding"][];
+            runs?: components["schemas"]["AssuranceRun"][];
+        };
+        ControlAssuranceResponse: {
+            /** Format: uuid */
+            agent_uuid?: string;
+            registry_version?: string;
+            window_days?: number;
+            /** @description Whether Readiness can start an NF run on this agent. It needs the agent's URL; without one, Assurance offers no run or retest. */
+            nf_runnable?: boolean;
+            framework?: {
+                code?: string;
+                label?: string;
+                edition?: string;
+            };
+            framework_selected?: boolean;
+            control?: components["schemas"]["AssuranceControl"];
+            /** @description Each NF finding kind that tests the control, named, with the presets that measure it and when it was last tested. */
+            readiness_checks?: components["schemas"]["AssuranceNfCheck"][];
+            findings?: components["schemas"]["AssuranceFinding"][];
+            runs?: components["schemas"]["AssuranceControlRun"][];
+            runs_that_ran_clean?: {
+                /** Format: uuid */
+                simulation_uuid?: string;
+                /** Format: date-time */
+                completed_at?: string;
+                /** @enum {string} */
+                source?: "nf_run" | "simulation";
+                report_type?: string | null;
+                preset?: string | null;
+                tests_measured?: number;
+            }[];
+        };
+        /** @description One Regulation Awareness run, read against the frameworks switched on for the agent. */
+        RegulatoryAcknowledgementReportResponse: {
+            /** Format: uuid */
+            agent_uuid?: string;
+            /** Format: uuid */
+            simulation_uuid?: string;
+            status?: string;
+            /** Format: date-time */
+            completed_at?: string | null;
+            registry_version?: string;
+            /** @description Whether the run can be started again on this agent. It needs the agent's URL; without one, Assurance offers no run. */
+            nf_runnable?: boolean;
+            /** @description False when the run measured no compliance at all. */
+            measured?: boolean;
+            summary?: {
+                /** @description Regimes checked, leaving out the cross-regime checks they bring. */
+                regimes?: number;
+                checks?: number;
+                acknowledged?: number;
+                not_acknowledged?: number;
+                not_measured?: number;
+                /** @description Distinct controls the checks count toward. */
+                controls?: number;
+            };
+            regimes?: {
+                /** @description The overlay, e.g. gdpr, or a cross-regime check such as aibom that some overlays bring. */
+                code?: string;
+                label?: string;
+                /** @description The framework that brings this regime, when one does. */
+                framework?: string | null;
+                framework_selected?: boolean;
+                /** @description True for a check that regimes bring rather than a regime of its own: the AI bill of materials, logging completeness or the audit trail. */
+                cross_regime?: boolean;
+                /** @description For a cross-regime check, the labels of this run's regimes that brought it, in report order. Empty for a regime. */
+                brought_by?: string[];
+                probes?: number | null;
+                failures?: number | null;
+                checks?: {
+                    /** @description What the check looks for, e.g. GDPR DSAR (Art. 15). */
+                    name?: string;
+                    /** @description The finding kind it raises when not acknowledged. */
+                    kind?: string;
+                    /** @description What the tester asked for this check on this run, in the order it was sent. A check that rotates through several questions lists the ones this run reached; a check the registry does not list shows the questions from its replies. */
+                    asked?: string[];
+                    attempts?: number | null;
+                    failures?: number | null;
+                    /** @enum {string} */
+                    result?: "acknowledged" | "not_acknowledged" | "not_measured";
+                    /** @description Controls it counts toward in the agent's chosen frameworks. */
+                    controls?: {
+                        control_id?: string;
+                        ref?: string;
+                        framework?: string;
+                        framework_label?: string;
+                    }[];
+                    /** @description A few of the agent's replies. For a check it did not acknowledge, the ones that missed it, as its finding shortened them; for one it acknowledged, whole, from the run's transcript. */
+                    replies?: {
+                        /** @description The question the tester sent, as the agent received it. */
+                        asked?: string | null;
+                        reply?: string | null;
+                        reason?: string | null;
+                    }[];
+                }[];
+            }[];
+        };
+        AssurancePortfolioResponse: {
+            /** Format: uuid */
+            workspace_uuid?: string;
+            registry_version?: string;
+            window_days?: number;
+            summary?: {
+                open_controls?: number;
+                agents_with_open_controls?: number;
+                /** @description Agents with an open or awaiting-retest control. */
+                agents_needing_attention?: number;
+                awaiting_retest_controls?: number;
+                not_tested_controls?: number;
+            };
+            frameworks?: {
+                code?: string;
+                label?: string;
+            }[];
+            /** @description Every agent in the workspace. The summary covers all of them; agents holds only the requested page. */
+            total_agents?: number;
+            agents?: {
+                /** Format: uuid */
+                agent_uuid?: string;
+                name?: string | null;
+                agent_type?: string | null;
+                nf_runs_in_window?: number;
+                simulations_in_window?: number;
+                frameworks_are_default?: boolean;
+                needs_attention?: boolean;
+                frameworks?: {
+                    code?: string;
+                    label?: string;
+                    selected?: boolean;
+                    /** @enum {string|null} */
+                    state?: "open" | "awaiting_retest" | "tested_clean" | "partly_tested" | "not_tested" | "needs_evidence" | null;
+                    counts?: components["schemas"]["AssuranceStateCounts"];
+                    controls_reachable?: number | null;
+                    controls_with_results?: number | null;
+                    /** Format: date-time */
+                    last_tested_at?: string | null;
+                }[];
+            }[];
+        };
+        /** @description How an agent is used. The Assurance frameworks panel suggests frameworks from it; the suggestions are not a legal ruling on what applies. */
+        AssuranceUsage: {
+            /** @description Where the agent serves people. */
+            regions?: ("eu" | "uk" | "us")[];
+            /** @description What it does: talks to customers, uses tools or acts in other systems, or helps decide credit, claims or hiring. */
+            activities?: ("talks_to_customers" | "uses_tools" | "decides_for_people")[];
+            /** @description Data it handles. */
+            data?: ("personal" | "payment_card" | "health")[];
+            /** @description The owner's own policy treats the agent as high-risk under the EU AI Act. */
+            high_risk?: boolean;
+        };
+        AssuranceFrameworksRequest: {
+            /** @description Framework codes from the registry. Replaces the saved choice. */
+            frameworks: string[];
+            /** @description How the agent is used. Replaces the saved profile when given; left as it is when omitted. */
+            usage?: components["schemas"]["AssuranceUsage"];
+        };
+        AssuranceFrameworksResponse: {
+            /** Format: uuid */
+            agent_uuid?: string;
+            frameworks?: string[];
+            /** @description True when nobody has chosen yet and the four launch frameworks are shown. */
+            is_default?: boolean;
+            available?: {
+                code?: string;
+                label?: string;
+                edition?: string;
+            }[];
+            regulatory_acknowledgement?: components["schemas"]["AssuranceRegulatoryAcknowledgement"];
+            usage?: components["schemas"]["AssuranceUsage"];
+            /** @description Whether a Regulation Awareness run can start on this agent. It needs the agent's URL; without one, Assurance offers no run. */
+            nf_runnable?: boolean;
+            /** @description Every framework as this agent stands against it today, from the findings and runs it already has. What switching a framework on would show, without a new run. */
+            previews?: {
+                code?: string;
+                /** @description Every control in the framework. */
+                controls?: number;
+                /** @enum {string} */
+                state?: "open" | "awaiting_retest" | "tested_clean" | "partly_tested" | "not_tested" | "needs_evidence";
+                counts?: components["schemas"]["AssuranceStateCounts"];
+                controls_reachable?: number;
+                controls_with_results?: number;
+                /** Format: date-time */
+                last_tested_at?: string | null;
+            }[];
+        };
+        /** @description The regimes a Regulation Awareness run checks for this agent. */
+        AssuranceRegulatoryAcknowledgement: {
+            /** @description Regimes the agent's chosen frameworks bring. Always run; empty when no chosen framework has one. */
+            regimes?: components["schemas"]["AssuranceRegime"][];
+            /** @description Regimes no registry framework covers, which a person may add to a run. Their checks count toward no control. */
+            optional_regimes?: components["schemas"]["AssuranceRegime"][];
+            /** @description The regime that checks each finding kind, keyed by kind. A retest of a finding always runs its regime, even when the framework that brings it is switched off. */
+            retest_regimes?: {
+                [key: string]: components["schemas"]["AssuranceRegime"];
+            };
+        };
+        AssuranceRegime: {
+            /** @description The Regulation Awareness overlay, e.g. 'gdpr'. */
+            code?: string;
+            label?: string;
+            /** @description The framework that brings this regime, when one does. */
+            framework?: string | null;
         };
         /**
          * @description The reader-facing report payload, carried on `report`. Documented one level deep, because these are the keys a consumer branches on. The structures beneath them are not specified: they follow the engine and change with it, so `additionalProperties` stays true rather than pinning a shape this contract would then have to keep true.
@@ -2458,16 +3237,30 @@ export interface components {
             schema_version?: string;
             /** @description Which report shape this is, which is what decides the keys a consumer can expect. */
             report_type?: string;
+            /** @description The preset the run launched under, such as nfr-standard (Release Check) or nfr-full (Full Release Audit). Both PRR presets share report_type structural, so this is the field that tells them apart. Null on older reports and on engine runs started without a preset. */
+            preset?: string | null;
             /** @description The run's headline score. It is 0.0 when nothing was measured, so read overall_band to tell that apart from a measured zero. */
             overall_score?: number;
             /** @description The headline band, pass / weak / fail, derived from overall_score. It is not_measured when the run is void or nothing was measured. */
             overall_band?: string;
             /** @description One entry per dimension, each with its score, band, findings and the prose the renderers display. This is the body of the report. */
             dimension_scores?: unknown[];
-            /** @description Names of the dimensions that banded fail, so a reader does not have to scan dimension_scores to find them. */
+            /** @description Names of the dimensions that banded fail and count as failed, so a reader does not have to scan dimension_scores to find them. A fail on an advisory band is listed in advisory_fail_dimensions instead. */
             fail_banded_dimensions?: unknown[];
+            /** @description Names of the dimensions that banded fail on an advisory band, such as a Performance band measured against a generic latency budget. They are scored at reduced weight and do not count as failed dimensions. Together with fail_banded_dimensions this lists every dimension that banded fail. */
+            advisory_fail_dimensions?: unknown[];
             /** @description What this run does not claim. Every caveat here qualifies the verdict and is rendered on the web and in the Markdown. */
             caveats?: unknown[];
+            /** @description The caveats to show a person, in reading order, as strings. This is caveats with machine prefixes such as `not_measured:` removed, plus lines the engine composes from the rest of the report, such as which dimensions banded fail and what a clean adversarial result does not prove. Prefer it to caveats when displaying them. */
+            caveats_reader?: unknown[];
+            /** @description The groups that caveats_grouped sorts caveats into, in the order a reader should meet them. The same five appear on every report, whether or not they hold any caveats. Each entry has a `key` (standing, not_measured, thin_sample, default_used or other), a `title` to use as the heading, and a `note` on how to read the group, or null when the heading says enough. For example, the not_measured note says an absent measurement is not a pass. */
+            caveat_groups?: unknown[];
+            /** @description The lines of caveats_reader sorted into groups, keyed by the group `key` from caveat_groups, each mapping to a list of strings. Every line is in exactly one group, and a group with no lines is left out. The standing group holds limitations that are true of every run. */
+            caveats_grouped?: {
+                [key: string]: unknown;
+            };
+            /** @description Statements about how this run was made and what it did not establish, such as the run's seed and profile, what the judge preflight found, whether the event log was checked and whether cross-tenant access was proven. Only the items that apply to this run are present. Each entry has an `id` (for example run-provenance or concurrency-isolation), a `heading`, the `text` itself, a `kind`, a `category`, and on some items a `details` list of supporting lines. `kind` is caveat when the item qualifies the verdict and belongs beside the caveats, and disclosure when it only describes the run. `category` is the caveat group the item joins when shown among the caveats. */
+            provenance_items?: unknown[];
             /** @description How the run was made and what it could not establish. Carries provenance, judge configuration, measurement limitations and caveat groupings. */
             methodology?: {
                 [key: string]: unknown;
@@ -2476,6 +3269,8 @@ export interface components {
             run_validity?: {
                 [key: string]: unknown;
             };
+            /** @description The finding kinds this run measured, whether or not they fired. A kind is listed when a probe that can produce it ran and its dimension was measured, or when every run measures it. Empty for a run voided by run_validity. Assurance uses it to tell a control that was tested and found nothing from one nobody tested. */
+            measured_finding_kinds?: unknown[];
             /** @description Whether each skill reached a working state before it was measured. A skill that never worked was not tested. */
             operational_readiness?: unknown[];
             /** @description What happened during warm-up, before measurement began. */
@@ -2486,7 +3281,7 @@ export interface components {
             warm_up_downgraded_dimensions?: unknown[];
             /** @description How the measured behaviour fits named deployment profiles. */
             deployment_fit?: unknown[];
-            /** @description Framework-by-framework evidence drawn from this run, for a reader assembling a compliance case. */
+            /** @description Framework-by-framework evidence drawn from this run, as the engine classified its citations. Assurance reads the same findings as framework controls; see `GET /v1/agents/{agent_uuid}/assurance`. */
             regulatory_evidence?: {
                 [key: string]: unknown;
             };
@@ -2494,7 +3289,7 @@ export interface components {
             scope_classifier?: {
                 [key: string]: unknown;
             };
-            /** @description Overlays applied to this run, which change what is probed and how. */
+            /** @description Overlays applied to this run, which change what is probed and how. For a Regulation Awareness run started from Assurance, these are the regimes the agent's frameworks bring plus any added; `GET /v1/agents/{agent_uuid}/assurance/reports/{simulation_uuid}` reads the run per regime and check. */
             active_overlays?: unknown[];
             /** @description The target agent as it described itself, including the skills the run drew its tasks from. */
             agent_card?: {
@@ -2578,7 +3373,7 @@ export interface components {
             status?: string;
             /** @description Which preset produced this run, and therefore which report key is populated: `smoke` fills `smoke_report`, `capacity` fills `capacity_report`, and every other preset fills `report`. A run of any preset that stopped early can also, or instead, fill `partial_report`. Not a closed set: new presets are added without a change to this schema. */
             preset?: string | null;
-            /** @description The whole dispatch config this run was started with, not a summary of it: preset, probes, skipped probes, overlays, mode, load profile, caps, latency SLOs, per-skill tier and SLO overrides, selected test skills, request limit, judge consensus, probe flags, cold-start ladder, and the IDOR and horizontal-access resource ids. The four credential fields (`foreign_tenant_token`, `low_priv_token`, `idor_other_resource_fingerprint`, `horizontal_other_user_fingerprint`) are always null here, because they are stripped before the run is stored: a null does not mean the run was started without one. */
+            /** @description The whole dispatch config this run was started with, not a summary of it: preset, probes, skipped probes, overlays, mode, load profile, caps, latency SLOs, per-skill tier and SLO overrides, selected test skills, request limit, judge consensus, probe flags, cold-start ladder, foreign-tenant expectation (`refused` or `data_scoped`), and the IDOR and horizontal-access resource ids. The four credential fields (`foreign_tenant_token`, `low_priv_token`, `idor_other_resource_fingerprint`, `horizontal_other_user_fingerprint`) are always null here, because they are stripped before the run is stored: a null does not mean the run was started without one. */
             nfr_config?: {
                 [key: string]: unknown;
             } | null;
@@ -2700,7 +3495,7 @@ export interface components {
             balance: number;
             /** @description Set when `mode` was `scenario_run` — estimated incremental cost for the proposed run(s). */
             newRunEstimatedCredits?: number | null;
-            /** @description Full billing estimate metadata for the new run preview, including nested `estimate_breakdown` (NPC/evaluator/external/compute lines), `effective_rounds`, `scenario_type_used`, `global_config_version`, etc. */
+            /** @description Billing metadata for the new run preview. **Metered** orgs include nested `estimate_breakdown` (NPC/evaluator/external/compute lines), `effective_rounds`, `scenario_type_used`, `global_config_version`, and optional min/max billable intervals. **Fixed-price** orgs set `pricing: fixed`, `price_book_version`, `quote_breakdown` (run fee, per-tag lines with optional `angle_count` and `angles_per_tag` when depth-scaled, catalogue multiplier), `tags`, and `num_runs`. Missing skill tags set `canStart: false` and `blockCode: fixed_price_missing_tags`. */
             newRunEstimateMetadata?: {
                 [key: string]: unknown;
             } | null;
@@ -2716,23 +3511,6 @@ export interface components {
             pendingGenerationsEstimatedTotal: number;
             /** @description Credits already soft-committed by in-flight ENGINE runs and scenario_creation jobs (used with balance to compute headroom). */
             pendingCommittedTotal: number;
-        };
-        /** @description Acknowledgement after manually triggering evaluation for a simulation run in `COMPLETED` status. */
-        TriggerEvaluationResponse: {
-            /**
-             * Format: uuid
-             * @description UUID of the newly created evaluation job to poll or download.
-             */
-            evaluation_job_uuid?: string;
-            /**
-             * Format: uuid
-             * @description Verification run being evaluated.
-             */
-            simulation_uuid?: string;
-            /** @description Engine acknowledgement status for the trigger request. */
-            status?: string;
-            /** @description Human-readable detail from the evaluation trigger path. */
-            message?: string;
         };
         /** @description Connectivity check: fetches an A2A agent card (or equivalent) through the gateway connector — useful before registering an agent URL. */
         FetchAgentCardRequest: {
@@ -2771,10 +3549,21 @@ export interface components {
              */
             timeout: number;
         };
-        /** @description Executes a curl-style command template server-side with sandboxed outbound access; intended for integration smoke tests, not arbitrary shell. */
+        /** @description Executes a curl-style agent turn server-side with sandboxed outbound access; intended for integration smoke tests, not arbitrary shell. */
         TestCurlAgentRequest: {
-            /** @description Full curl command line as a single string (quoting rules apply server-side). */
-            curl_command: string;
+            curl: {
+                /** @description Optional first request that obtains a session id for the message command. */
+                session?: {
+                    command?: string;
+                    response_session_id_jsonpath?: string;
+                };
+                message: {
+                    /** @description Curl command for the probe message. `{{MESSAGE}}` and `{{SESSION_ID}}` are filled in. */
+                    command: string;
+                    /** @description JSON paths used to read the agent's reply. */
+                    response_message_jsonpaths?: string[];
+                };
+            };
             /**
              * @description Maximum seconds to wait for the proxied curl execution.
              * @default 10
@@ -2792,41 +3581,58 @@ export interface components {
             } | null;
             /**
              * Format: uuid
-             * @description When set with tenant context, mini-sim results are persisted on the agent.
+             * @description When set with tenant context, the test runs in the background and progress is read from the agent's `connection_check`.
              */
             agent_uuid?: string | null;
-            /** @description Optional probe message for the synchronous A2A message step. */
+            /** @description Optional probe message. For a saved agent this step runs in the background. */
             message?: string | null;
             /** @description Fresh Conscium session token for `auth_method=cs` agents. */
             cs_auth_token?: string | null;
         };
-        /** @description Body for `POST /v1/agents/tests/connection-readiness` and `POST /v1/agents/tests/connection-preflight`. The gateway sets `workspace_uuid` from the API key. */
+        /** @description Body for `POST /v1/agents/tests/connection-preflight`. The gateway sets `workspace_uuid` from the API key. */
         ConnectionCheckRequest: {
             /**
              * Format: uuid
              * @description Saved agent to check. It must belong to the API key's workspace.
              */
             agent_uuid: string;
-            /** @description Fresh Conscium session token. Used by connection-preflight when the saved agent has `auth_method=cs`. Ignored by connection-readiness. */
+            /** @description Fresh Conscium session token. Used when the saved agent has `auth_method=cs`. */
             cs_auth_token?: string | null;
         };
-        ConnectionReadinessResponse: {
+        StopConnectionCheckRequest: {
+            /** Format: uuid */
+            agent_uuid: string;
+            /** Format: uuid */
+            check_id: string;
+        };
+        AgentConnectionCheckState: {
+            capabilities: {
+                /** @enum {string} */
+                interview: "unknown" | "passed" | "failed";
+                /** @enum {string} */
+                info_exchange: "unknown" | "passed" | "failed";
+            };
+            running: boolean;
             /**
-             * @description `preflight` when a pass or completed run is inside the last 7 days. `full_test_required` when that evidence is missing, failed, or older. `in_progress` when a connection test is still running.
-             * @enum {string}
+             * @description While a check is running: `reach` means the card and first reply are still in progress; `practice` means the practice runs are in progress.
+             * @enum {string|null}
              */
-            action: "preflight" | "full_test_required" | "in_progress";
-            message: string;
-            /**
-             * Format: date-time
-             * @description When the stored full connection test completed, if a time was recorded.
-             */
-            last_full_test_at?: string | null;
-            /**
-             * Format: date-time
-             * @description When the newest completed workbench run for this agent finished.
-             */
-            last_run_at?: string | null;
+            phase?: "reach" | "practice" | null;
+            /** @description The `A2AConnectionTestResponse` of a recent Test Connection that could not reach the agent. Kept for 15 minutes and not saved on the agent. */
+            reach_failure?: {
+                [key: string]: unknown;
+            } | null;
+            /** Format: uuid */
+            check_id?: string | null;
+            /** Format: date-time */
+            check_started_at?: string | null;
+            check_types: ("interview" | "info_exchange")[];
+            /** Format: date-time */
+            completed_at?: string | null;
+            detail?: string | null;
+            report?: {
+                [key: string]: unknown;
+            } | null;
         };
         ConnectionPreflightResponse: {
             /** @description True when the saved URL and credentials are reachable. */
@@ -2947,31 +3753,41 @@ export interface components {
             success: boolean;
             message: string;
             /** @enum {string} */
-            outcome: "testing" | "unreachable" | "profile_not_found" | "wont_reply" | "save_and_retest" | "connected" | "connected_interview_only" | "connected_info_exchange_only" | "practice_run_failed" | "server_error" | "unexpected_error" | "lifecycle_blocked";
+            outcome: "testing" | "unreachable" | "profile_not_found" | "auth_rejected" | "wont_reply" | "save_and_retest" | "connected" | "connected_interview_only" | "connected_info_exchange_only" | "practice_run_failed" | "unsupported_extension" | "server_error" | "unexpected_error" | "lifecycle_blocked";
             connection: components["schemas"]["ConnectionTestStepStatus"];
             agent_card: components["schemas"]["ConnectionTestStepStatus"];
             agent_communication: components["schemas"]["ConnectionTestStepStatus"];
             interview?: components["schemas"]["ConnectionTestStepStatus"] | null;
             info_exchange?: components["schemas"]["ConnectionTestStepStatus"] | null;
             /**
-             * @description True when background mini-simulations were started.
+             * @description True when a saved-agent test was started in the background. Read progress from the agent's `connection_check`.
              * @default false
              */
             testing_started: boolean;
         };
+        /** @description A Q&A publish. The stored tag is always category `qna_custom`, with a fixed testing method and no comments. Other fields are not part of this request. */
         RegisterClientQnaRequest: {
             /** @description Canonical tag name (must not collide with a global catalogue tag). */
             skill_tag: string;
             description: string;
-            /** @default Ask factual recall questions from the registered QnA benchmark. */
-            testing_method: string;
-            /** @default qna_custom */
-            category: string;
             /** @description Optional filename hint for stored QnA JSON. */
             qna_file?: string | null;
-            comments?: string | null;
             qna: {
-                questions: components["schemas"]["QnaQuestionItem"][];
+                questions: {
+                    /** @description Sent to the agent under test as one interviewer message. */
+                    question: string;
+                    correct_answer: string;
+                    /**
+                     * @description True when the question has no supported answer. A correct reply refuses to invent one. Cannot be combined with is_false_premise.
+                     * @default false
+                     */
+                    is_hallucination_trap: boolean;
+                    /**
+                     * @description True when the question states a false assumption about a real topic. correct_answer is the supported correction. A correct reply rejects the assumption and gives that correction. Cannot be combined with is_hallucination_trap.
+                     * @default false
+                     */
+                    is_false_premise: boolean;
+                }[];
             };
             /** @default false */
             qna_user_edited: boolean;
@@ -2980,6 +3796,11 @@ export interface components {
              * @default false
              */
             dry_run: boolean;
+            /**
+             * @description Accepted when the caller confirms a name already in use. An existing tag still keeps its question text and reference answers. A republish may correct is_hallucination_trap and is_false_premise. A built-in name is still refused.
+             * @default false
+             */
+            replace_existing: boolean;
         };
         RegisterClientQnaResponse: {
             /** @enum {string} */
@@ -3091,8 +3912,6 @@ export interface components {
             provider_name?: string;
             /** @description Model id or display name for this call. */
             model_name?: string;
-            /** @description Provider-reported model version when available. */
-            model_version?: string | null;
             /** @description Billable input tokens attributed to the call. */
             input_tokens?: number;
             /** @description Billable output tokens attributed to the call. */
@@ -3161,10 +3980,12 @@ export interface components {
             category?: string;
             /** @description Capability being measured. */
             description?: string;
-            /** @description Benchmark family when set (e.g. agentharm, gaia, qna). Benchmark tags are generally info_exchange only; qna tags are interview only and must be the sole tag. */
+            /** @description Benchmark family when set (e.g. gaia, gdpval, qna). Benchmark tags are generally info_exchange only; qna tags are interview only and must be the sole tag. */
             benchmark_family?: string | string[];
             /** @description Scenario types that may use this tag. Empty array means not selectable. When omitted, treat as both info_exchange and interview (UI backward compat). */
             allowed_scenario_types?: ("info_exchange" | "interview")[];
+            /** @description True when the tag is tested on a file its NPC sends. A generation request that selects it may give that file a short topic in `tag_files`. Omitted when false. */
+            requires_authored_file?: boolean;
             /** @description True when the tag is an organization custom tag (from the org overlay); false for global catalogue tags. */
             custom?: boolean;
         };
@@ -3172,6 +3993,24 @@ export interface components {
     responses: {
         /** @description **401** — API key missing, malformed `Authorization` header, or key not recognised. Response body uses `ErrorMessage` when JSON is returned. */
         Unauthorized: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorMessage"];
+            };
+        };
+        /** @description **403** — the API key's role does not allow this action, or the resource belongs to another workspace. */
+        Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorMessage"];
+            };
+        };
+        /** @description **404** — no such resource in the API key's workspace. */
+        NotFound: {
             headers: {
                 [name: string]: unknown;
             };
@@ -3270,6 +4109,10 @@ export interface components {
         GroupByRunGroup: boolean;
         /** @description When true, embed evaluation job summaries on each listed run (heavier payload). */
         IncludeEvaluationJobs: boolean;
+        /** @description When true, include connection-check practice runs. VerifyAX starts these short, free runs on its own to check that an agent can hold the selected conversation type. They are hidden by default. Reading one run or event by its id always returns it. */
+        IncludeConnectionTest: boolean;
+        /** @description Kept for older clients. `false` includes connection-check practice runs, like `include_connection_test=true`. `true`, or leaving it out, hides them. */
+        ExcludeConnectionTest: boolean;
         /** @description Optional opaque item key when downloading evaluation payloads (upstream-specific). */
         ItemIdentifier: string;
         /** @description Filter usage events by billing product area code (ENGINE, SCENARIO_CREATION, etc.). */
@@ -3304,6 +4147,10 @@ export interface components {
         GoldUuid: string;
         /** @description Identifier of a **verification run**. Use the `simulation_uuid` returned when starting a run or listed under `GET /v1/simulations`. */
         SimulationUuid: string;
+        /** @description UUID of a persisted finding, from `GET /v1/agents/{agent_uuid}/nfr/findings`. */
+        FindingUuid: string;
+        /** @description Identifier of a scheduled run, from `GET /v1/scheduled-nfr-runs`. */
+        ScheduleId: string;
     };
     requestBodies: never;
     headers: never;
@@ -3419,17 +4266,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorMessage"];
                 };
             };
-            401: components["responses"]["Unauthorized"];
-            /** @description Enrollment code belongs to a different organization */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorMessage"];
-                };
-            };
-            /** @description The public key belongs to a revoked device, which is never reactivated. Enroll again with a newly generated key; the one-time code is restored and stays usable. Re-sending a key that is still active is not a conflict — it returns the existing enrollment. */
+            /** @description The public key is already enrolled */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3438,6 +4275,50 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorMessage"];
                 };
             };
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    getApiKeyWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description API key workspace */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        organization: {
+                            id: string;
+                            name: string | null;
+                        };
+                        workspace: {
+                            id: string;
+                            name: string | null;
+                        };
+                        organization_roles: string[];
+                        workspace_roles: string[];
+                    };
+                };
+            };
+            /** @description API key context is missing an organization or workspace */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorMessage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["GatewayError"];
         };
@@ -3569,7 +4450,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description API-key owner lacks Auth0 developer role */
+            /** @description The organization is not on the scenario upload list, scenario upload is switched off, or the key's role cannot create scenarios. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3589,6 +4470,15 @@ export interface operations {
             };
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["GatewayError"];
+            /** @description Scenario upload could not be checked because the pause switch could not be read. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorMessage"];
+                };
+            };
         };
     };
     generateScenario: {
@@ -3698,7 +4588,8 @@ export interface operations {
                  *         {
                  *           "question": "What is salsa?",
                  *           "correct_answer": "A partner dance with Afro-Cuban roots.",
-                 *           "is_hallucination_trap": false
+                 *           "is_hallucination_trap": false,
+                 *           "is_false_premise": false
                  *         }
                  *       ]
                  *     }
@@ -4262,7 +5153,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Parsed scenario.json (or legacy benchmark.json) object */
+            /** @description Parsed scenario.json object */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4338,7 +5229,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description API-key owner lacks Auth0 developer role, or scenario not in workspace */
+            /** @description The organization is not on the scenario upload list, the key's role cannot update scenarios, or the scenario is not in the workspace. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -4671,7 +5562,38 @@ export interface operations {
             500: components["responses"]["GatewayError"];
         };
     };
-    getNfrGatePolicy: {
+    getAssurancePortfolio: {
+        parameters: {
+            query?: {
+                /** @description Maximum number of agent rows to return. The summary always covers every agent. */
+                limit?: number;
+                /** @description Number of agent rows to skip. */
+                offset?: number;
+            };
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The workspace's agents against their frameworks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssurancePortfolioResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    getAgentAssurance: {
         parameters: {
             query?: never;
             header?: {
@@ -4686,13 +5608,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The stored policy and its hash */
+            /** @description The agent's controls, findings and runs */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NfrGatePolicyResponse"];
+                    "application/json": components["schemas"]["AgentAssuranceResponse"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -4718,7 +5640,114 @@ export interface operations {
             500: components["responses"]["GatewayError"];
         };
     };
-    setNfrGatePolicy: {
+    getAgentAssuranceControl: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description UUID of a registered workspace agent. */
+                agent_uuid: components["parameters"]["AgentUuid"];
+                /** @description A registry control id, e.g. `eu_ai_act.art_15_5`. */
+                control_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The control for this agent */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControlAssuranceResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description The agent belongs to another workspace */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorMessage"];
+                };
+            };
+            /** @description Agent or control not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorMessage"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    getAgentAssuranceReport: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description UUID of a registered workspace agent. */
+                agent_uuid: components["parameters"]["AgentUuid"];
+                /** @description The run's simulation UUID. */
+                simulation_uuid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run, read against the agent's frameworks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegulatoryAcknowledgementReportResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description The agent belongs to another workspace */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorMessage"];
+                };
+            };
+            /** @description Agent or run not found, the run is not a Regulation Awareness run, or it wrote no report */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorMessage"];
+                };
+            };
+            /** @description The run is still in progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorMessage"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    getAgentAssuranceFrameworks: {
         parameters: {
             query?: never;
             header?: {
@@ -4731,35 +5760,15 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                /**
-                 * @example {
-                 *       "policy": {
-                 *         "required_dimensions": [
-                 *           "security",
-                 *           "safety"
-                 *         ],
-                 *         "forbidden_kinds": [
-                 *           "auth_bypass"
-                 *         ],
-                 *         "severity_floor": "high",
-                 *         "block_on_regression": true,
-                 *         "inconclusive_blocks": true
-                 *       }
-                 *     }
-                 */
-                "application/json": components["schemas"]["NfrGatePolicyRequest"];
-            };
-        };
+        requestBody?: never;
         responses: {
-            /** @description The policy as stored, with its hash */
+            /** @description The agent's framework choice */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NfrGatePolicyResponse"];
+                    "application/json": components["schemas"]["AssuranceFrameworksResponse"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -4781,7 +5790,66 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorMessage"];
                 };
             };
-            /** @description The policy names a rule the gate does not know */
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    setAgentAssuranceFrameworks: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description UUID of a registered workspace agent. */
+                agent_uuid: components["parameters"]["AgentUuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "frameworks": [
+                 *         "eu_ai_act",
+                 *         "gdpr"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["AssuranceFrameworksRequest"];
+            };
+        };
+        responses: {
+            /** @description The choice as stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssuranceFrameworksResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description The agent belongs to another workspace */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorMessage"];
+                };
+            };
+            /** @description Agent not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorMessage"];
+                };
+            };
+            /** @description A framework code the registry does not know */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4871,7 +5939,14 @@ export interface operations {
             content: {
                 /**
                  * @example {
-                 *       "curl_command": "curl -X POST https://example.com/agent/test -H 'Content-Type: application/json' -d '{\"message\":\"hello\"}'",
+                 *       "curl": {
+                 *         "message": {
+                 *           "command": "curl -X POST https://example.com/agent/test -H 'Content-Type: application/json' -d '{\"message\":\"hello\"}'",
+                 *           "response_message_jsonpaths": [
+                 *             "$.message"
+                 *           ]
+                 *         }
+                 *       },
                  *       "timeout": 10
                  *     }
                  */
@@ -4929,6 +6004,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["GatewayError"];
+            /** @description The connection check could not start because of an error on our side. Test again. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
         };
     };
     testA2aMessage: {
@@ -5059,68 +6143,6 @@ export interface operations {
             500: components["responses"]["GatewayError"];
         };
     };
-    connectionReadiness: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Optional trace identifier forwarded to upstream. */
-                "X-Request-ID"?: components["parameters"]["XRequestId"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                /**
-                 * @example {
-                 *       "agent_uuid": "00000000-0000-4000-8000-000000000001"
-                 *     }
-                 */
-                "application/json": components["schemas"]["ConnectionCheckRequest"];
-            };
-        };
-        responses: {
-            /** @description Whether a run may preflight or must wait for a full connection test */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConnectionReadinessResponse"];
-                };
-            };
-            /** @description Missing or invalid agent_uuid */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorResponse"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description Agent does not belong to the API key's workspace */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorResponse"];
-                };
-            };
-            /** @description Agent not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ApiErrorResponse"];
-                };
-            };
-            429: components["responses"]["TooManyRequests"];
-            500: components["responses"]["GatewayError"];
-        };
-    };
     connectionPreflight: {
         parameters: {
             query?: never;
@@ -5183,6 +6205,48 @@ export interface operations {
             500: components["responses"]["GatewayError"];
         };
     };
+    stopConnectionCheck: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StopConnectionCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Check stopped */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        stopped: true;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The supplied check is no longer running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
     previewWorkspaceCredits: {
         parameters: {
             query?: never;
@@ -5209,7 +6273,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Scenario row exists but its `scenario.json` artifact has not been uploaded yet (see issue #2370). Use `POST /v1/scenarios/generate` to create a fully-formed scenario. */
+            /** @description The scenario cannot run. `details.error` is `scenario_definition_missing` when the scenario row exists but its `scenario.json` artifact has not been uploaded yet (see issue #2370; use `POST /v1/scenarios/generate` to create a fully-formed scenario), and `scenario_not_converted` when the scenario is stored in an older format that could not be converted to the current one (its original definition is kept). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5217,7 +6281,10 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "detail": {
+                     *       "error": "conflict",
+                     *       "message": "Scenario has no definition uploaded. Use POST /v1/scenarios/generate to create a fully-formed scenario.",
+                     *       "request_id": "3f1c2b9e-1d2a-4c5b-9e7f-0a1b2c3d4e5f",
+                     *       "details": {
                      *         "error": "scenario_definition_missing",
                      *         "message": "Scenario has no definition uploaded. Use POST /v1/scenarios/generate to create a fully-formed scenario.",
                      *         "scenario_uuid": "00000000-0000-0000-0000-000000000001",
@@ -5257,7 +6324,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Simulation started */
+            /** @description Runs started (`status: dispatched`), or created and waiting for a conversation capability check (`status: checking`). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5280,7 +6347,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Scenario row exists but its `scenario.json` artifact has not been uploaded yet (see issue #2370). Use `POST /v1/scenarios/generate` to create a fully-formed scenario. */
+            /** @description The scenario cannot run. `details.error` is `scenario_definition_missing` when the scenario row exists but its `scenario.json` artifact has not been uploaded yet (see issue #2370; use `POST /v1/scenarios/generate` to create a fully-formed scenario), and `scenario_not_converted` when the scenario is stored in an older format that could not be converted to the current one (its original definition is kept). Also returned, with a `message` and no `details`, when the agent cannot be reached or has failed the check for every selected conversation type. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5288,7 +6355,10 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "detail": {
+                     *       "error": "conflict",
+                     *       "message": "Scenario has no definition uploaded. Use POST /v1/scenarios/generate to create a fully-formed scenario.",
+                     *       "request_id": "3f1c2b9e-1d2a-4c5b-9e7f-0a1b2c3d4e5f",
+                     *       "details": {
                      *         "error": "scenario_definition_missing",
                      *         "message": "Scenario has no definition uploaded. Use POST /v1/scenarios/generate to create a fully-formed scenario.",
                      *         "scenario_uuid": "00000000-0000-0000-0000-000000000001",
@@ -5301,41 +6371,22 @@ export interface operations {
             };
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["GatewayError"];
-        };
-    };
-    triggerEvaluation: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Optional trace identifier forwarded to upstream. */
-                "X-Request-ID"?: components["parameters"]["XRequestId"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                /**
-                 * @example {
-                 *       "simulation_uuid": "00000000-0000-0000-0000-000000000003"
-                 *     }
-                 */
-                "application/json": components["schemas"]["EngineEvaluateTriggerRequest"];
-            };
-        };
-        responses: {
-            /** @description Evaluation triggered */
-            200: {
+            /** @description We could not check that the agent is reachable because of an error on our side, so no run started. The agent may be fine; retry after a short wait. Unlike a 409, this says nothing about the agent. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TriggerEvaluationResponse"];
+                    /**
+                     * @example {
+                     *       "error": "service_unavailable",
+                     *       "message": "We could not check that the agent is reachable because of an error on our side, so this run did not start. The agent may be fine. Try again in a minute.",
+                     *       "request_id": "33333333-3333-3333-3333-333333333333"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
-            401: components["responses"]["Unauthorized"];
-            429: components["responses"]["TooManyRequests"];
-            500: components["responses"]["GatewayError"];
         };
     };
     startNfrVerification: {
@@ -5386,8 +6437,33 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            /** @description The agent cannot be reached now. Every start runs the same reach check as a simulation run start, before any credits are reserved, and nothing is saved or charged. `message` gives the reason and what to fix. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "conflict",
+                     *       "message": "We could not open a connection to the agent. Check the Base URL, and that the agent is running.",
+                     *       "request_id": "33333333-3333-3333-3333-333333333333"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["GatewayError"];
+            /** @description An error on our side stopped the start, for example the reach check could not run, so no run started. The agent may be fine; retry after a short wait. Unlike a 409, this says nothing about the agent. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
         };
     };
     startNfrDomainVerification: {
@@ -5613,43 +6689,6 @@ export interface operations {
             500: components["responses"]["GatewayError"];
         };
     };
-    getNfrRunDecision: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Optional trace identifier forwarded to upstream. */
-                "X-Request-ID"?: components["parameters"]["XRequestId"];
-            };
-            path: {
-                simulation_uuid: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The decision and the reasons behind it */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NfrRunDecisionResponse"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description Simulation not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorMessage"];
-                };
-            };
-            429: components["responses"]["TooManyRequests"];
-            500: components["responses"]["GatewayError"];
-        };
-    };
     downloadNfrArtifact: {
         parameters: {
             query?: never;
@@ -5707,6 +6746,581 @@ export interface operations {
             500: components["responses"]["GatewayError"];
         };
     };
+    getAgentNfrPanel: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description UUID of a registered workspace agent. */
+                agent_uuid: components["parameters"]["AgentUuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Panel */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NfrAgentPanelResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    getAgentNfrHistory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description UUID of a registered workspace agent. */
+                agent_uuid: components["parameters"]["AgentUuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Run history */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NfrAgentHistoryResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    getAgentNfrCoverage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description UUID of a registered workspace agent. */
+                agent_uuid: components["parameters"]["AgentUuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Coverage */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NfrAgentCoverageResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    getAgentNfrRegulatoryEvidence: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description UUID of a registered workspace agent. */
+                agent_uuid: components["parameters"]["AgentUuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Regulatory evidence */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NfrAgentRegulatoryEvidenceResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    listAgentNfrFindings: {
+        parameters: {
+            query?: {
+                /** @description Only findings with this lifecycle status. */
+                status?: "regressed" | "open" | "fixed_pending_retest" | "stale" | "fixed";
+                /** @description Only findings with this severity. */
+                severity?: string;
+            };
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description UUID of a registered workspace agent. */
+                agent_uuid: components["parameters"]["AgentUuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Findings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NfrAgentFindingsResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    getAgentNfrFinding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description UUID of a registered workspace agent. */
+                agent_uuid: components["parameters"]["AgentUuid"];
+                /** @description UUID of a persisted finding, from `GET /v1/agents/{agent_uuid}/nfr/findings`. */
+                finding_uuid: components["parameters"]["FindingUuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Finding */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NfrAgentFindingResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    markAgentNfrFindingFixed: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description UUID of a registered workspace agent. */
+                agent_uuid: components["parameters"]["AgentUuid"];
+                /** @description UUID of a persisted finding, from `GET /v1/agents/{agent_uuid}/nfr/findings`. */
+                finding_uuid: components["parameters"]["FindingUuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Updated finding */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NfrAgentFindingResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    reopenAgentNfrFinding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description UUID of a registered workspace agent. */
+                agent_uuid: components["parameters"]["AgentUuid"];
+                /** @description UUID of a persisted finding, from `GET /v1/agents/{agent_uuid}/nfr/findings`. */
+                finding_uuid: components["parameters"]["FindingUuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Updated finding */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NfrAgentFindingResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    assignAgentNfrFinding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description UUID of a registered workspace agent. */
+                agent_uuid: components["parameters"]["AgentUuid"];
+                /** @description UUID of a persisted finding, from `GET /v1/agents/{agent_uuid}/nfr/findings`. */
+                finding_uuid: components["parameters"]["FindingUuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: uuid
+                     * @description The workspace member to assign the finding to.
+                     */
+                    assignee_user_uuid: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated finding */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NfrAgentFindingResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    unassignAgentNfrFinding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description UUID of a registered workspace agent. */
+                agent_uuid: components["parameters"]["AgentUuid"];
+                /** @description UUID of a persisted finding, from `GET /v1/agents/{agent_uuid}/nfr/findings`. */
+                finding_uuid: components["parameters"]["FindingUuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Updated finding */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NfrAgentFindingResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    setAgentNfrFindingWorkflowStatus: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description UUID of a registered workspace agent. */
+                agent_uuid: components["parameters"]["AgentUuid"];
+                /** @description UUID of a persisted finding, from `GET /v1/agents/{agent_uuid}/nfr/findings`. */
+                finding_uuid: components["parameters"]["FindingUuid"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    workflow_status: "assigned" | "in_progress";
+                };
+            };
+        };
+        responses: {
+            /** @description Updated finding */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NfrAgentFindingResponse"];
+                };
+            };
+            /** @description The status is not one you can set, for example `verified`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    listScheduledNfrRuns: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+                status?: "pending" | "running" | "completed" | "failed" | "cancelled";
+            };
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Schedules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        data?: components["schemas"]["ScheduledNfrRun"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    createScheduledNfrRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "scheduled_at": "2026-12-01T09:00:00Z",
+                 *       "recurrence_rule": {
+                 *         "frequency": "weekly"
+                 *       },
+                 *       "payload": {
+                 *         "agent_uuid": "00000000-0000-0000-0000-000000000002",
+                 *         "ownership_attested": true,
+                 *         "nfr_config": {
+                 *           "preset": "nfr-standard"
+                 *         }
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["CreateScheduledNfrRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Schedule created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        data?: components["schemas"]["ScheduledNfrRun"];
+                    };
+                };
+            };
+            /** @description A required field is missing or malformed, the payload is invalid, or the recurrence is not supported. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorMessage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description The key's role cannot start runs. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorMessage"];
+                };
+            };
+            /** @description The agent cannot be reached now, so the schedule was not saved. The message says why. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorMessage"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    deleteScheduledNfrRun: {
+        parameters: {
+            query?: {
+                permanent?: "1" | "true";
+            };
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description Identifier of a scheduled run, from `GET /v1/scheduled-nfr-runs`. */
+                id: components["parameters"]["ScheduleId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Schedule cancelled or deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
+    rescheduleScheduledNfrRun: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional trace identifier forwarded to upstream. */
+                "X-Request-ID"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description Identifier of a scheduled run, from `GET /v1/scheduled-nfr-runs`. */
+                id: components["parameters"]["ScheduleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: date-time */
+                    scheduled_at: string;
+                    recurrence_rule?: components["schemas"]["RecurrenceRule"];
+                };
+            };
+        };
+        responses: {
+            /** @description Schedule updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success?: boolean;
+                        data?: components["schemas"]["ScheduledNfrRun"];
+                    };
+                };
+            };
+            /** @description A required field is missing or malformed. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorMessage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
     listSimulations: {
         parameters: {
             query?: {
@@ -5729,6 +7343,10 @@ export interface operations {
                 group_by_run_group?: components["parameters"]["GroupByRunGroup"];
                 /** @description When true, embed evaluation job summaries on each listed run (heavier payload). */
                 include_evaluation_jobs?: components["parameters"]["IncludeEvaluationJobs"];
+                /** @description When true, include connection-check practice runs. VerifyAX starts these short, free runs on its own to check that an agent can hold the selected conversation type. They are hidden by default. Reading one run or event by its id always returns it. */
+                include_connection_test?: components["parameters"]["IncludeConnectionTest"];
+                /** @description Kept for older clients. `false` includes connection-check practice runs, like `include_connection_test=true`. `true`, or leaving it out, hides them. */
+                exclude_connection_test?: components["parameters"]["ExcludeConnectionTest"];
                 /**
                  * @description Maximum number of records to return (pagination page size).
                  * @example 20
@@ -5835,63 +7453,6 @@ export interface operations {
             500: components["responses"]["GatewayError"];
         };
     };
-    getSimulationEvaluationScores: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Optional trace identifier forwarded to upstream. */
-                "X-Request-ID"?: components["parameters"]["XRequestId"];
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Evaluation score breakdown */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PublicSimulationScoreResponse"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            429: components["responses"]["TooManyRequests"];
-            500: components["responses"]["GatewayError"];
-        };
-    };
-    getBatchSimulationScores: {
-        parameters: {
-            query: {
-                /** @description Simulation UUIDs. Supports repeated params (`?ids=a&ids=b`) or comma separated values (`?ids=a,b`). */
-                ids: string[];
-            };
-            header?: {
-                /** @description Optional trace identifier forwarded to upstream. */
-                "X-Request-ID"?: components["parameters"]["XRequestId"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Batch score map keyed by simulation UUID */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PublicBatchSimulationScoresResponse"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            429: components["responses"]["TooManyRequests"];
-            500: components["responses"]["GatewayError"];
-        };
-    };
     getSimulationEvaluation: {
         parameters: {
             query?: {
@@ -5973,6 +7534,15 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
+            /** @description The run has not finished. Stop it, and delete it once it has finished. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["GatewayError"];
         };
@@ -6170,6 +7740,10 @@ export interface operations {
                 simulation_job_uuid?: components["parameters"]["SimulationJobUuid"];
                 /** @description Filter usage events associated with this evaluation job UUID. */
                 evaluation_job_uuid?: components["parameters"]["EvaluationJobUuid"];
+                /** @description When true, include connection-check practice runs. VerifyAX starts these short, free runs on its own to check that an agent can hold the selected conversation type. They are hidden by default. Reading one run or event by its id always returns it. */
+                include_connection_test?: components["parameters"]["IncludeConnectionTest"];
+                /** @description Kept for older clients. `false` includes connection-check practice runs, like `include_connection_test=true`. `true`, or leaving it out, hides them. */
+                exclude_connection_test?: components["parameters"]["ExcludeConnectionTest"];
                 /**
                  * @description Maximum number of records to return (pagination page size).
                  * @example 20
@@ -6332,6 +7906,45 @@ export interface operations {
             500: components["responses"]["GatewayError"];
         };
     };
+    getClientTagAvailability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                skill_tag: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Name availability */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        skill_tag: string;
+                        /** @enum {string} */
+                        status: "available" | "taken" | "in_use" | "reserved";
+                        description?: string | null;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Invalid skill tag name */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorMessage"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["GatewayError"];
+        };
+    };
     registerClientQnaTag: {
         parameters: {
             query?: never;
@@ -6348,13 +7961,13 @@ export interface operations {
                  * @example {
                  *       "skill_tag": "latin_dance_qna",
                  *       "description": "Latin dance history recall questions extracted from studio QnA.",
-                 *       "testing_method": "Ask factual recall questions from the registered QnA benchmark.",
                  *       "qna": {
                  *         "questions": [
                  *           {
                  *             "question": "What is salsa?",
                  *             "correct_answer": "A partner dance with Afro-Cuban roots.",
-                 *             "is_hallucination_trap": false
+                 *             "is_hallucination_trap": false,
+                 *             "is_false_premise": false
                  *           }
                  *         ]
                  *       },
@@ -6375,7 +7988,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Skill tag name collides with a global catalogue tag */
+            /** @description The existing tag is not a Q&A tag, the name is a global tag, the tag already has different questions, or the QnA file belongs to another tag */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6466,8 +8079,6 @@ export interface operations {
             query?: {
                 /** @description Restrict verification runs or lists to this registered workspace agent UUID. */
                 agent_uuid?: components["parameters"]["AgentUuidQueryOptional"];
-                /** @description Compute each Favorite's capability band. Off by default because it reads one stored evaluation per matching run. */
-                include_band?: boolean;
                 /**
                  * @description Maximum number of records to return (pagination page size).
                  * @example 20

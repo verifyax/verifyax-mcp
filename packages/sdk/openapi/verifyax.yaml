@@ -34,8 +34,15 @@ tags:
     description: Async Celery-backed jobs (scenario creation, engine runs, evaluations, etc.).
   - name: Agents
     description: Registered agent endpoints (A2A, API, extension) and connectivity tests.
+  - name: Assurance
+    description: Where each agent stands against the regulatory and security frameworks its risk owner chose, one control at a time, from findings and the tests runs measured in the last 90 days.
   - name: Engine
-    description: Start simulation runs, preview credits, and trigger evaluations.
+    description: Start simulation runs and preview credits.
+  - name: Readiness
+    description: >
+      An agent's non-functional (Readiness) standing across runs: health panel, run history,
+      findings and their workflow, framework coverage and regulatory evidence. Also scheduled
+      non-functional runs. Start a run with `POST /v1/engine/verify/nfr`.
   - name: Billing
     description: Read-only billing balances for API-key tenants.
   - name: Simulations
@@ -54,7 +61,7 @@ tags:
   - name: Gold Standards
     description: >
       Favorites: a pinned run group that later runs are compared against. `PATCH` moves a Favorite
-      to a newer run without resetting `pinned_at`, so the capability baseline survives a repin.
+      to a newer run without resetting `pinned_at`, the time the Favorite was first saved.
   - name: Devices
     description: Enroll client device signing keys so installers can sign artifact uploads.
 security:
@@ -139,12 +146,13 @@ paths:
       summary: Enroll a signing device
       description: >
         Registers a client device's public signing key so the device can sign artifact uploads.
-        The installer authenticates with its workspace API key and presents a one-time
-        `enrollmentCode` minted from a logged-in Workbench session. The gateway verifies the code,
-        cross-checks that it belongs to the API key's organization, derives the RFC 7638 JWK
-        thumbprint (`jkt`) and signature algorithm, then registers the device. Only OKP (Ed25519,
-        `EdDSA`) and EC (P-256, `ES256`) public keys are accepted.
+        The one-time `enrollmentCode`, minted from a logged-in Workbench session, is the
+        credential for this request. No API key is needed. The gateway derives the RFC 7638 JWK
+        thumbprint (`jkt`) and signature algorithm, then registers the device in the organization
+        and workspace named by the code. Only OKP (Ed25519, `EdDSA`) and EC (P-256, `ES256`)
+        public keys are accepted.
       operationId: enrollDevice
+      security: []
       requestBody:
         required: true
         content:
@@ -164,23 +172,69 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorMessage"
+        "409":
+          description: The public key is already enrolled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+
+  /v1/workspace:
+    get:
+      tags: [Auth]
+      summary: Get the API key's workspace
+      description: >
+        Returns the organization and workspace names and roles for the authenticated API key.
+      operationId: getApiKeyWorkspace
+      responses:
+        "200":
+          description: API key workspace
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [organization, workspace, organization_roles, workspace_roles]
+                properties:
+                  organization:
+                    type: object
+                    required: [id, name]
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                        nullable: true
+                  workspace:
+                    type: object
+                    required: [id, name]
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                        nullable: true
+                  organization_roles:
+                    type: array
+                    items:
+                      type: string
+                  workspace_roles:
+                    type: array
+                    items:
+                      type: string
+        "400":
+          description: API key context is missing an organization or workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          description: Enrollment code belongs to a different organization
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorMessage"
-        "409":
-          description: >
-            The public key belongs to a revoked device, which is never reactivated. Enroll again
-            with a newly generated key; the one-time code is restored and stays usable. Re-sending
-            a key that is still active is not a conflict — it returns the existing enrollment.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorMessage"
+          $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "500":
@@ -251,16 +305,18 @@ paths:
         **Step 1 of a 2-step JSON import.** Creates an empty scenario row synchronously (no
         `scenario_creation` job). The scenario is **not runnable** until step 2: uploading
         the definition via `PATCH /v1/scenarios/{uuid}/artifacts`. Starting a run on a shell
-        before the artifacts are uploaded returns **409 `scenario_definition_missing`** from
+        before the artifacts are uploaded returns **409** with `details.error`
+        `scenario_definition_missing` from
         `/v1/engine/simulate/scenario` and `/v1/engine/workspace-credit-preview`. Use
         `scenario_type: info_exchange` for JSON imports. Sending `corpus_uuid` returns **400**.
         `job_uuid` in the response is null. Prefer `POST /v1/scenarios/generate` if you want
         a fully-formed scenario in one call.
 
-        **Developer-only:** requires the API-key owner's Auth0 user to have the platform
-        `developer` role (enforced by the gateway via Auth0 Management API).
+        The organization on the API key must be on the scenario upload list, and scenario
+        upload must not be switched off. The key's owner must be allowed to create scenarios.
+        An empty list refuses every organization.
       operationId: createScenario
-      x-developer-only: true
+      x-scenario-upload: true
       parameters:
         - $ref: "#/components/parameters/XRequestId"
       requestBody:
@@ -295,7 +351,15 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          description: API-key owner lacks Auth0 developer role
+          description: >
+            The organization is not on the scenario upload list, scenario upload is switched
+            off, or the key's role cannot create scenarios.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "503":
+          description: Scenario upload could not be checked because the pause switch could not be read.
           content:
             application/json:
               schema:
@@ -406,6 +470,7 @@ paths:
                 - question: What is salsa?
                   correct_answer: A partner dance with Afro-Cuban roots.
                   is_hallucination_trap: false
+                  is_false_premise: false
       responses:
         "201":
           description: Created scenario with scenario_creation job
@@ -432,8 +497,10 @@ paths:
       summary: Recommend scenario skill tags
       description: >
         Suggests skill tags using the same pipeline as the Workbench Scenario Generator: verifyax
-        embeddings + LLM recommendation, then gateway merge with lexical tag ranking (cap 20).
-        Provide `context_prompt` and/or `agent_uuid` (at least one). The gateway injects tenant
+        embeddings + LLM recommendation, then gateway merge with lexical tag ranking (cap 10).
+        With `agent_uuid`, verifyax-api returns up to five relevance tags plus up to five
+        underutilized shortlist fits (no padding). Provide `context_prompt` and/or `agent_uuid`
+        (at least one). The gateway injects tenant
         UUIDs from the API key. Response is a **bare JSON array** of skill tag objects — the same
         shape as `GET /v1/tags`, in recommendation order (not `{ success, data }`).
       operationId: recommendScenarioTags
@@ -825,15 +892,15 @@ paths:
       tags: [Scenarios]
       summary: Get scenario artifacts JSON
       description: >
-        Downloads `scenario.json` (or legacy `benchmark.json` for corpus-linked rows) from storage.
-        **404** when `definition_bucket_path` is unset or the file is missing.
+        Downloads `scenario.json` from storage.
+        **404** when `definition_bucket_path` is unset, the file is missing, or the scenario is corpus-linked.
       operationId: getScenarioArtifacts
       parameters:
         - $ref: "#/components/parameters/XRequestId"
         - $ref: "#/components/parameters/ScenarioUuid"
       responses:
         "200":
-          description: Parsed scenario.json (or legacy benchmark.json) object
+          description: Parsed scenario.json object
           content:
             application/json:
               schema:
@@ -864,10 +931,11 @@ paths:
         Replaces the entire `scenario.json` object in storage with the request body (full
         document upload, not a deep merge). Requires `definition_bucket_path` on the scenario.
 
-        **Developer-only:** requires the API-key owner's Auth0 user to have the platform
-        `developer` role (enforced by the gateway via Auth0 Management API).
+        The organization on the API key must be on the scenario upload list. The pause
+        switch does not apply. The key's owner must be allowed to update scenarios. An
+        empty list refuses every organization.
       operationId: patchScenarioArtifacts
-      x-developer-only: true
+      x-scenario-upload: true
       parameters:
         - $ref: "#/components/parameters/XRequestId"
         - $ref: "#/components/parameters/ScenarioUuid"
@@ -894,7 +962,9 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          description: API-key owner lacks Auth0 developer role, or scenario not in workspace
+          description: >
+            The organization is not on the scenario upload list, the key's role cannot
+            update scenarios, or the scenario is not in the workspace.
           content:
             application/json:
               schema:
@@ -1088,7 +1158,7 @@ paths:
                   agent_parameters:
                     auth_method: bearer
                     token: sk-example-token-min-10-chars
-                    timeout: 15000
+                    timeout: 45000
               directline:
                 summary: Copilot Studio (Direct Line)
                 description: >
@@ -1188,26 +1258,196 @@ paths:
         "500":
           $ref: "#/components/responses/GatewayError"
 
-  /v1/agents/{agent_uuid}/nfr/gate-policy:
+  /v1/assurance/portfolio:
     get:
-      tags: [Agents]
-      summary: Get the agent's release policy
+      tags: [Assurance]
+      summary: Every agent against its frameworks
       description: >
-        Returns what this agent's runs are judged against, and the hash every decision
-        made under it records. Comparing that hash against the one on a decision tells a
-        pipeline the policy changed after the run was judged, without comparing rules
-        field by field.
-      operationId: getNfrGatePolicy
+        Each agent in the workspace against the frameworks chosen for it, with control counts
+        by state, the state that leads each framework, and a summary across agents. Counts are
+        of controls, never findings. A control reads tested clean only when every test that
+        reaches it was measured in the last 90 days.
+      operationId: getAssurancePortfolio
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of agent rows to return. The summary always covers every agent.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+        - name: offset
+          in: query
+          required: false
+          description: Number of agent rows to skip.
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: The workspace's agents against their frameworks
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssurancePortfolioResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+  /v1/agents/{agent_uuid}/assurance:
+    get:
+      tags: [Assurance]
+      summary: One agent against its frameworks
+      description: >
+        Every control of each framework chosen for the agent, with its state, what tests it,
+        when it was last tested and the next action; the findings on those controls; and the
+        NF runs in the last 90 days with the controls each tested. A run recorded before runs
+        reported what they measured counts toward no control.
+      operationId: getAgentAssurance
       parameters:
         - $ref: "#/components/parameters/XRequestId"
         - $ref: "#/components/parameters/AgentUuid"
       responses:
         "200":
-          description: The stored policy and its hash
+          description: The agent's controls, findings and runs
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/NfrGatePolicyResponse"
+                $ref: "#/components/schemas/AgentAssuranceResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: The agent belongs to another workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "404":
+          description: Agent not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+  /v1/agents/{agent_uuid}/assurance/controls/{control_id}:
+    get:
+      tags: [Assurance]
+      summary: One control for one agent
+      description: >
+        What the control asks for, its state, the findings on it, the runs in the window that
+        tested it, and which of those runs saw no finding on it.
+      operationId: getAgentAssuranceControl
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/AgentUuid"
+        - name: control_id
+          in: path
+          required: true
+          description: A registry control id, e.g. `eu_ai_act.art_15_5`.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The control for this agent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ControlAssuranceResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: The agent belongs to another workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "404":
+          description: Agent or control not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+  /v1/agents/{agent_uuid}/assurance/reports/{simulation_uuid}:
+    get:
+      tags: [Assurance]
+      summary: One Regulation Awareness run for one agent
+      description: >
+        Each regime the run checked, each check's result (acknowledged, not acknowledged or not
+        measured), the controls in the agent's chosen frameworks a check counts toward, and a few
+        of the agent's replies to each check it answered.
+      operationId: getAgentAssuranceReport
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/AgentUuid"
+        - name: simulation_uuid
+          in: path
+          required: true
+          description: The run's simulation UUID.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The run, read against the agent's frameworks
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegulatoryAcknowledgementReportResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: The agent belongs to another workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "404":
+          description: Agent or run not found, the run is not a Regulation Awareness run, or it wrote no report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "409":
+          description: The run is still in progress
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+  /v1/agents/{agent_uuid}/assurance/frameworks:
+    get:
+      tags: [Assurance]
+      summary: The frameworks an agent is assessed against
+      description: >
+        The chosen framework codes, whether they are still the default (the four launch
+        frameworks), and every framework that could be chosen.
+      operationId: getAgentAssuranceFrameworks
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/AgentUuid"
+      responses:
+        "200":
+          description: The agent's framework choice
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssuranceFrameworksResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -1227,20 +1467,12 @@ paths:
         "500":
           $ref: "#/components/responses/GatewayError"
     put:
-      tags: [Agents]
-      summary: Replace the agent's release policy
+      tags: [Assurance]
+      summary: Choose the frameworks an agent is assessed against
       description: >
-        The body replaces the saved policy rather than merging into it, so a repository's
-        policy file is the statement of what the team blocks on. A merge would let a rule
-        somebody deleted there go on blocking builds here. The one exception is the first
-        save: when neither the saved policy nor the body names `forbidden_kinds`, the kinds
-        still in the agent's old alert config are kept. Every save stores `forbidden_kinds`,
-        so from the second save on a body that leaves it out clears it like any other rule.
-        An unparseable field falls back to its default
-        rather than refusing the policy, because a policy that will not load is a gate
-        that cannot decide. An unknown rule name is refused with 422, so a typo cannot
-        drop a rule.
-      operationId: setNfrGatePolicy
+        Replaces the saved choice. An empty list switches every framework off. An unknown code
+        is refused with 422, so a typo cannot quietly switch a framework off.
+      operationId: setAgentAssuranceFrameworks
       parameters:
         - $ref: "#/components/parameters/XRequestId"
         - $ref: "#/components/parameters/AgentUuid"
@@ -1249,21 +1481,16 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/NfrGatePolicyRequest"
+              $ref: "#/components/schemas/AssuranceFrameworksRequest"
             example:
-              policy:
-                required_dimensions: [security, safety]
-                forbidden_kinds: [auth_bypass]
-                severity_floor: high
-                block_on_regression: true
-                inconclusive_blocks: true
+              frameworks: [eu_ai_act, gdpr]
       responses:
         "200":
-          description: The policy as stored, with its hash
+          description: The choice as stored
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/NfrGatePolicyResponse"
+                $ref: "#/components/schemas/AssuranceFrameworksResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -1279,7 +1506,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorMessage"
         "422":
-          description: The policy names a rule the gate does not know
+          description: A framework code the registry does not know
           content:
             application/json:
               schema:
@@ -1288,7 +1515,6 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/GatewayError"
-
   /v1/agents/tests/agent-card:
     post:
       tags: [Agents]
@@ -1363,7 +1589,10 @@ paths:
             schema:
               $ref: "#/components/schemas/TestCurlAgentRequest"
             example:
-              curl_command: "curl -X POST https://example.com/agent/test -H 'Content-Type: application/json' -d '{\"message\":\"hello\"}'"
+              curl:
+                message:
+                  command: "curl -X POST https://example.com/agent/test -H 'Content-Type: application/json' -d '{\"message\":\"hello\"}'"
+                  response_message_jsonpaths: ["$.message"]
               timeout: 10.0
       responses:
         "200":
@@ -1380,10 +1609,14 @@ paths:
       tags: [Agents]
       summary: Test A2A agent connection (card, message, mini simulations)
       description: >
-        Full A2A onboarding connectivity test: fetches the agent card, sends a synchronous
-        message probe, and optionally starts background mini scenario simulations when
-        `agent_uuid` and tenant UUIDs are present (injected from the API key on the public
-        surface). Poll the agent record for `testing` status when `testing_started` is true.
+        For a saved agent (`agent_uuid` with the tenant ids the API key supplies), returns
+        at once with `testing_started: true`. The card and one message then run in the
+        background, up to the agent's timeout and at most 600 seconds. Poll
+        `GET /v1/agents/{agent_uuid}` and read `connection_check.phase` (`reach` while the
+        card and first reply are in progress, `practice` while the practice runs are in
+        progress) and `connection_check.reach_failure` (kept for 15 minutes when the agent
+        could not be reached). A request without a saved agent still waits for the card and
+        message, then returns `save_and_retest`. Returns `503` when the check cannot start.
       operationId: testA2aConnection
       parameters:
         - $ref: "#/components/parameters/XRequestId"
@@ -1416,6 +1649,13 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/GatewayError"
+        "503":
+          description: >
+            The connection check could not start because of an error on our side. Test again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
 
   /v1/agents/tests/a2a-message:
     post:
@@ -1550,69 +1790,16 @@ paths:
         "500":
           $ref: "#/components/responses/GatewayError"
 
-  /v1/agents/tests/connection-readiness:
-    post:
-      tags: [Agents]
-      summary: Check whether a saved agent can preflight
-      description: >
-        Looks at the saved agent's last full connection test and newest completed run.
-        A pass or completed run inside the last 7 days returns `preflight`. A missing
-        result, a failure, or anything older than 7 days returns `full_test_required`.
-        A test that is still running returns `in_progress`. Does not contact the agent.
-        The gateway overwrites `workspace_uuid` from the API key.
-      operationId: connectionReadiness
-      parameters:
-        - $ref: "#/components/parameters/XRequestId"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ConnectionCheckRequest"
-            example:
-              agent_uuid: 00000000-0000-4000-8000-000000000001
-      responses:
-        "200":
-          description: Whether a run may preflight or must wait for a full connection test
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ConnectionReadinessResponse"
-        "400":
-          description: Missing or invalid agent_uuid
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          description: Agent does not belong to the API key's workspace
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-        "404":
-          description: Agent not found
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiErrorResponse"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
-        "500":
-          $ref: "#/components/responses/GatewayError"
-
   /v1/agents/tests/connection-preflight:
     post:
       tags: [Agents]
       summary: Check that a saved agent is still reachable
       description: >
         Reachability check against the saved URL and credentials. Does not run practice
-        simulations and does not replace the stored connection-test result. Use after
-        `connection-readiness` returns `preflight`. For `auth_method=cs` agents, pass a
-        fresh Conscium session token in `cs_auth_token`. The gateway overwrites
-        `workspace_uuid` from the API key.
+        simulations and does not replace the stored connection-test result. Run start does
+        this same check, so use this only to test an agent without starting a run. For
+        `auth_method=cs` agents, pass a fresh Conscium session token in `cs_auth_token`. The
+        gateway overwrites `workspace_uuid` from the API key.
       operationId: connectionPreflight
       parameters:
         - $ref: "#/components/parameters/XRequestId"
@@ -1656,6 +1843,48 @@ paths:
         "500":
           $ref: "#/components/responses/GatewayError"
 
+  /v1/agents/tests/connection-check/stop:
+    post:
+      tags: [Agents]
+      summary: Stop a running capability check
+      description: >
+        Stops exactly the check identified by `check_id`, cancels its active practice
+        runs, and fails product runs waiting on it. The previous saved result remains.
+        The gateway overwrites `workspace_uuid` from the API key.
+      operationId: stopConnectionCheck
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StopConnectionCheckRequest"
+      responses:
+        "200":
+          description: Check stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stopped]
+                properties:
+                  stopped:
+                    type: boolean
+                    enum: [true]
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The supplied check is no longer running
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+
   /v1/engine/workspace-credit-preview:
     post:
       tags: [Engine]
@@ -1664,8 +1893,10 @@ paths:
         Unified credit preview: organisation balance, pending ENGINE verification runs and
         scenario_creation jobs (with stored estimates), and either `newRunEstimatedCredits`
         (`mode: scenario_run`) or `newGenerationEstimatedCredits` (`mode: scenario_generation`).
-        The estimate field that does not apply is `null`. Tenant UUIDs in the body are
-        overwritten by the gateway from the API key (see API overview).
+        The estimate field that does not apply is `null`. For organisations on **fixed-price**
+        billing, the new-run or generation fields are an **exact** price from the active price
+        book (same logic as `POST /billing/quote`), not a burn-engine interval. Tenant UUIDs
+        in the body are overwritten by the gateway from the API key (see API overview).
       operationId: previewWorkspaceCredits
       parameters:
         - $ref: "#/components/parameters/XRequestId"
@@ -1703,14 +1934,22 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "409":
           description: >
-            Scenario row exists but its `scenario.json` artifact has not been uploaded yet
-            (see issue #2370). Use `POST /v1/scenarios/generate` to create a fully-formed scenario.
+            The scenario cannot run. `details.error` is `scenario_definition_missing` when the
+            scenario row exists but its `scenario.json` artifact has not been uploaded yet (see
+            issue #2370; use `POST /v1/scenarios/generate` to create a fully-formed scenario), and
+            `scenario_not_converted` when the scenario is stored in an older format that could not
+            be converted to the current one (its original definition is kept).
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ScenarioDefinitionMissingError"
               example:
-                detail:
+                error: conflict
+                message: >-
+                  Scenario has no definition uploaded. Use POST /v1/scenarios/generate
+                  to create a fully-formed scenario.
+                request_id: 3f1c2b9e-1d2a-4c5b-9e7f-0a1b2c3d4e5f
+                details:
                   error: scenario_definition_missing
                   message: >-
                     Scenario has no definition uploaded. Use POST /v1/scenarios/generate
@@ -1726,7 +1965,12 @@ paths:
     post:
       tags: [Engine]
       summary: Trigger scenario simulation
-      description: Starts a scenario simulation; supports evaluate_on_complete and multiple runs.
+      description: >
+        Starts a scenario simulation. Call it directly: it first checks that the agent can
+        be reached, and checks the conversation type when needed. `status` is `dispatched`
+        when the runs have started, or `checking` when they are waiting for a conversation
+        capability check. Waiting runs start when that check passes and fail when it does
+        not. Poll `GET /v1/simulations/{simulation_uuid}`.
       operationId: simulateScenario
       parameters:
         - $ref: "#/components/parameters/XRequestId"
@@ -1744,7 +1988,9 @@ paths:
               timeout_minutes: 30
       responses:
         "200":
-          description: Simulation started
+          description: >
+            Runs started (`status: dispatched`), or created and waiting for a
+            conversation capability check (`status: checking`).
           content:
             application/json:
               schema:
@@ -1762,14 +2008,24 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "409":
           description: >
-            Scenario row exists but its `scenario.json` artifact has not been uploaded yet
-            (see issue #2370). Use `POST /v1/scenarios/generate` to create a fully-formed scenario.
+            The scenario cannot run. `details.error` is `scenario_definition_missing` when the
+            scenario row exists but its `scenario.json` artifact has not been uploaded yet (see
+            issue #2370; use `POST /v1/scenarios/generate` to create a fully-formed scenario), and
+            `scenario_not_converted` when the scenario is stored in an older format that could not
+            be converted to the current one (its original definition is kept). Also returned, with
+            a `message` and no `details`, when the agent cannot be reached or has failed the check
+            for every selected conversation type.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ScenarioDefinitionMissingError"
               example:
-                detail:
+                error: conflict
+                message: >-
+                  Scenario has no definition uploaded. Use POST /v1/scenarios/generate
+                  to create a fully-formed scenario.
+                request_id: 3f1c2b9e-1d2a-4c5b-9e7f-0a1b2c3d4e5f
+                details:
                   error: scenario_definition_missing
                   message: >-
                     Scenario has no definition uploaded. Use POST /v1/scenarios/generate
@@ -1780,38 +2036,21 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/GatewayError"
-
-  /v1/engine/evaluate/trigger:
-    post:
-      tags: [Engine]
-      summary: Trigger evaluation
-      description: >
-        Queues evaluation for a simulation run in `COMPLETED` status. Skip this if you set
-        `evaluate_on_complete` on the trigger call.
-      operationId: triggerEvaluation
-      parameters:
-        - $ref: "#/components/parameters/XRequestId"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/EngineEvaluateTriggerRequest"
-            example:
-              simulation_uuid: 00000000-0000-0000-0000-000000000003
-      responses:
-        "200":
-          description: Evaluation triggered
+        "503":
+          description: >
+            We could not check that the agent is reachable because of an error on our side, so
+            no run started. The agent may be fine; retry after a short wait. Unlike a 409, this
+            says nothing about the agent.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/TriggerEvaluationResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
-        "500":
-          $ref: "#/components/responses/GatewayError"
+                $ref: "#/components/schemas/ApiErrorResponse"
+              example:
+                error: service_unavailable
+                message: >-
+                  We could not check that the agent is reachable because of an error on our
+                  side, so this run did not start. The agent may be fine. Try again in a minute.
+                request_id: 33333333-3333-3333-3333-333333333333
 
   /v1/engine/verify/nfr:
     post:
@@ -1854,10 +2093,34 @@ paths:
                 message: NFR verification task dispatched successfully
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: >
+            The agent cannot be reached now. Every start runs the same reach check as a
+            simulation run start, before any credits are reserved, and nothing is saved or
+            charged. `message` gives the reason and what to fix.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+              example:
+                error: conflict
+                message: >-
+                  We could not open a connection to the agent. Check the Base URL, and that
+                  the agent is running.
+                request_id: 33333333-3333-3333-3333-333333333333
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/GatewayError"
+        "503":
+          description: >
+            An error on our side stopped the start, for example the reach check could not run,
+            so no run started. The agent may be fine; retry after a short wait. Unlike a 409,
+            this says nothing about the agent.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
 
   /v1/engine/verify/nfr/domain/start:
     post:
@@ -2074,44 +2337,6 @@ paths:
         "500":
           $ref: "#/components/responses/GatewayError"
 
-  /v1/engine/verify/nfr/{simulation_uuid}/decision:
-    get:
-      tags: [Engine]
-      summary: Get the release gate's decision for a run
-      description: >
-        What the gate decided about one run and what fired, so a pipeline can block a
-        merge and say why. `inconclusive` is its own outcome rather than a pass: a run
-        that could not be measured has not certified the change, and `blocks` states
-        whether this policy stops the merge on it.
-      operationId: getNfrRunDecision
-      parameters:
-        - $ref: "#/components/parameters/XRequestId"
-        - name: simulation_uuid
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        "200":
-          description: The decision and the reasons behind it
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/NfrRunDecisionResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "404":
-          description: Simulation not found
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorMessage"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
-        "500":
-          $ref: "#/components/responses/GatewayError"
-
   /v1/engine/verify/nfr/{simulation_uuid}/artifacts/{filename}:
     get:
       tags: [Engine]
@@ -2169,11 +2394,577 @@ paths:
         "500":
           $ref: "#/components/responses/GatewayError"
 
+  /v1/agents/{agent_uuid}/nfr/panel:
+    get:
+      tags: [Readiness]
+      summary: Get an agent's Readiness panel
+      description: >
+        The agent's current standing per report family (Health Check, Production Readiness
+        Review, Load Capacity and the behavioral reports), with each family's latest score and
+        band, and the posture across its persisted findings. This is what the Readiness page
+        shows beside the run form.
+      operationId: getAgentNfrPanel
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/AgentUuid"
+      responses:
+        "200":
+          description: Panel
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NfrAgentPanelResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+
+  /v1/agents/{agent_uuid}/nfr/history:
+    get:
+      tags: [Readiness]
+      summary: List an agent's non-functional run history
+      description: >
+        Every stored non-functional run for the agent, grouped by report family, with score,
+        band, findings split and the `simulation_uuid` of each report. `truncated` is true when
+        older runs were left out because the history passed the platform cap.
+      operationId: getAgentNfrHistory
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/AgentUuid"
+      responses:
+        "200":
+          description: Run history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NfrAgentHistoryResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+
+  /v1/agents/{agent_uuid}/nfr/coverage:
+    get:
+      tags: [Readiness]
+      summary: Get an agent's framework coverage
+      description: >
+        Which probe categories have been exercised against the agent, per standard or framework,
+        when each was last tested, and where the gaps are. Use it to tell "passed" from "never
+        tested".
+      operationId: getAgentNfrCoverage
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/AgentUuid"
+      responses:
+        "200":
+          description: Coverage
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NfrAgentCoverageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+
+  /v1/agents/{agent_uuid}/nfr/regulatory-evidence:
+    get:
+      tags: [Readiness]
+      summary: Get an agent's regulatory evidence
+      description: >
+        Per-regime evidence gathered across every report that contributes to it, with the
+        mechanism behind each item. Acknowledgement-based evidence is marked as self-reported.
+      operationId: getAgentNfrRegulatoryEvidence
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/AgentUuid"
+      responses:
+        "200":
+          description: Regulatory evidence
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NfrAgentRegulatoryEvidenceResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+
+  /v1/agents/{agent_uuid}/nfr/findings:
+    get:
+      tags: [Readiness]
+      summary: List an agent's findings
+      description: >
+        The agent's persisted non-functional findings, worst first. Unlike the findings inside one
+        report, these persist across runs and carry a lifecycle `status` (`regressed`, `open`,
+        `fixed_pending_retest`, `stale`, `fixed`) and an owner `workflow_status`. `posture` is
+        always computed over every finding, not only the filtered rows. `available` is false when
+        findings tracking is not set up in this environment yet.
+      operationId: listAgentNfrFindings
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/AgentUuid"
+        - name: status
+          in: query
+          required: false
+          description: Only findings with this lifecycle status.
+          schema:
+            type: string
+            enum: [regressed, open, fixed_pending_retest, stale, fixed]
+        - name: severity
+          in: query
+          required: false
+          description: Only findings with this severity.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Findings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NfrAgentFindingsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+
+  /v1/agents/{agent_uuid}/nfr/findings/{finding_uuid}:
+    get:
+      tags: [Readiness]
+      summary: Get one finding
+      description: One persisted finding with its detail, remediation, regulatory references and history.
+      operationId: getAgentNfrFinding
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/AgentUuid"
+        - $ref: "#/components/parameters/FindingUuid"
+      responses:
+        "200":
+          description: Finding
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NfrAgentFindingResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+
+  /v1/agents/{agent_uuid}/nfr/findings/{finding_uuid}/mark-fixed:
+    post:
+      tags: [Readiness]
+      summary: Mark a finding fixed
+      description: >
+        Records your claim that the finding is fixed. It moves to `fixed_pending_retest`, never
+        straight to `fixed`: only a later run that scores the dimension without reproducing the
+        finding confirms it. To start that run, send `retest_of` with
+        `POST /v1/engine/verify/nfr`.
+      operationId: markAgentNfrFindingFixed
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/AgentUuid"
+        - $ref: "#/components/parameters/FindingUuid"
+      responses:
+        "200":
+          description: Updated finding
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NfrAgentFindingResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+
+  /v1/agents/{agent_uuid}/nfr/findings/{finding_uuid}/reopen:
+    post:
+      tags: [Readiness]
+      summary: Withdraw a fixed claim
+      description: Withdraws an earlier mark-fixed claim and returns the finding to its previous status.
+      operationId: reopenAgentNfrFinding
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/AgentUuid"
+        - $ref: "#/components/parameters/FindingUuid"
+      responses:
+        "200":
+          description: Updated finding
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NfrAgentFindingResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+
+  /v1/agents/{agent_uuid}/nfr/findings/{finding_uuid}/assign:
+    post:
+      tags: [Readiness]
+      summary: Assign a finding
+      description: >
+        Assigns the finding to a member of the workspace. The API key's user is recorded as the
+        person who made the change; an `actor_user_uuid` in the body is ignored.
+      operationId: assignAgentNfrFinding
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/AgentUuid"
+        - $ref: "#/components/parameters/FindingUuid"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assignee_user_uuid]
+              properties:
+                assignee_user_uuid:
+                  type: string
+                  format: uuid
+                  description: The workspace member to assign the finding to.
+      responses:
+        "200":
+          description: Updated finding
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NfrAgentFindingResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+
+  /v1/agents/{agent_uuid}/nfr/findings/{finding_uuid}/unassign:
+    post:
+      tags: [Readiness]
+      summary: Unassign a finding
+      description: Removes the finding's assignee. No body is needed; the API key's user is recorded as the person who made the change.
+      operationId: unassignAgentNfrFinding
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/AgentUuid"
+        - $ref: "#/components/parameters/FindingUuid"
+      responses:
+        "200":
+          description: Updated finding
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NfrAgentFindingResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+
+  /v1/agents/{agent_uuid}/nfr/findings/{finding_uuid}/workflow-status:
+    post:
+      tags: [Readiness]
+      summary: Set a finding's workflow status
+      description: >
+        Moves the finding through the owner states you control: `assigned` or `in_progress`.
+        `verified` is refused, because only a run that scores the dimension and does not
+        reproduce the finding can reach it. The API key's user is recorded as the person who made
+        the change.
+      operationId: setAgentNfrFindingWorkflowStatus
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/AgentUuid"
+        - $ref: "#/components/parameters/FindingUuid"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workflow_status]
+              properties:
+                workflow_status:
+                  type: string
+                  enum: [assigned, in_progress]
+      responses:
+        "200":
+          description: Updated finding
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NfrAgentFindingResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "400":
+          description: The status is not one you can set, for example `verified`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+
+  /v1/scheduled-nfr-runs:
+    get:
+      tags: [Readiness]
+      summary: List scheduled non-functional runs
+      description: The workspace's scheduled non-functional runs, newest first.
+      operationId: listScheduledNfrRuns
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pending, running, completed, failed, cancelled]
+      responses:
+        "200":
+          description: Schedules
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ScheduledNfrRun"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+    post:
+      tags: [Readiness]
+      summary: Schedule a non-functional run
+      description: >
+        Schedules a run, once or on a recurrence. `payload` is the same body as
+        `POST /v1/engine/verify/nfr`. Secrets in `nfr_config` (`foreign_tenant_token`,
+        `low_priv_token`) are not stored, so a scheduled run cannot use them. Saving checks that
+        the agent can be reached, the same check a run start makes, and refuses with 409 when it
+        cannot. If the check itself fails on our side, the schedule is saved anyway. The API key's
+        user owns the schedule.
+      operationId: createScheduledNfrRun
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateScheduledNfrRunRequest"
+            example:
+              scheduled_at: "2026-12-01T09:00:00Z"
+              recurrence_rule:
+                frequency: weekly
+              payload:
+                agent_uuid: 00000000-0000-0000-0000-000000000002
+                ownership_attested: true
+                nfr_config:
+                  preset: nfr-standard
+      responses:
+        "201":
+          description: Schedule created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: "#/components/schemas/ScheduledNfrRun"
+        "400":
+          description: A required field is missing or malformed, the payload is invalid, or the recurrence is not supported.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: The key's role cannot start runs.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "409":
+          description: The agent cannot be reached now, so the schedule was not saved. The message says why.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+
+  /v1/scheduled-nfr-runs/{id}:
+    patch:
+      tags: [Readiness]
+      summary: Reschedule a non-functional run
+      description: Changes when a pending schedule runs, and optionally its recurrence. Send `recurrence_rule` as null to make it a one-off.
+      operationId: rescheduleScheduledNfrRun
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/ScheduleId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scheduled_at]
+              properties:
+                scheduled_at:
+                  type: string
+                  format: date-time
+                recurrence_rule:
+                  $ref: "#/components/schemas/RecurrenceRule"
+      responses:
+        "200":
+          description: Schedule updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: "#/components/schemas/ScheduledNfrRun"
+        "400":
+          description: A required field is missing or malformed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+    delete:
+      tags: [Readiness]
+      summary: Cancel or delete a scheduled run
+      description: Cancels the schedule and keeps its row in the list. With `permanent=1` the row is deleted instead.
+      operationId: deleteScheduledNfrRun
+      parameters:
+        - $ref: "#/components/parameters/XRequestId"
+        - $ref: "#/components/parameters/ScheduleId"
+        - name: permanent
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ["1", "true"]
+      responses:
+        "200":
+          description: Schedule cancelled or deleted
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+
   /v1/simulations:
     get:
       tags: [Simulations]
       summary: List simulations
-      description: Paginated simulation search across the workspace, including runs started by other members, with rich filters (status, dates, run group, evaluation flags).
+      description: >
+        Paginated simulation search across the workspace, including runs started by other
+        members, with rich filters (status, dates, run group, evaluation flags). Connection-check
+        practice runs are hidden unless you pass `include_connection_test=true`.
       operationId: listSimulations
       parameters:
         - $ref: "#/components/parameters/XRequestId"
@@ -2191,6 +2982,8 @@ paths:
         - $ref: "#/components/parameters/HasSingleEvaluation"
         - $ref: "#/components/parameters/GroupByRunGroup"
         - $ref: "#/components/parameters/IncludeEvaluationJobs"
+        - $ref: "#/components/parameters/IncludeConnectionTest"
+        - $ref: "#/components/parameters/ExcludeConnectionTest"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
       responses:
@@ -2240,7 +3033,7 @@ paths:
     get:
       tags: [Simulations]
       summary: Get full simulation evaluation
-      description: Returns the latest evaluation payload for a simulation UUID.
+      description: Returns the latest evaluation for a simulation. Skills carry a rubric label and colour. Question rows carry a verdict. The response does not include numeric grades.
       operationId: getSimulationEvaluationBySimulationId
       parameters:
         - $ref: "#/components/parameters/XRequestId"
@@ -2264,73 +3057,11 @@ paths:
         "500":
           $ref: "#/components/responses/GatewayError"
 
-  /v1/simulations/{id}/evaluation/scores:
-    get:
-      tags: [Simulations]
-      summary: Get simulation evaluation score breakdown
-      description: Returns per-tag and overall score aggregates for the latest evaluation on a simulation.
-      operationId: getSimulationEvaluationScores
-      parameters:
-        - $ref: "#/components/parameters/XRequestId"
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        "200":
-          description: Evaluation score breakdown
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PublicSimulationScoreResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
-        "500":
-          $ref: "#/components/responses/GatewayError"
-
-  /v1/simulations/scores:
-    get:
-      tags: [Simulations]
-      summary: Get batch simulation score breakdowns
-      description: Returns score breakdowns for multiple simulation UUIDs.
-      operationId: getBatchSimulationScores
-      parameters:
-        - $ref: "#/components/parameters/XRequestId"
-        - name: ids
-          in: query
-          required: true
-          description: >
-            Simulation UUIDs. Supports repeated params (`?ids=a&ids=b`) or comma separated values (`?ids=a,b`).
-          schema:
-            type: array
-            items:
-              type: string
-              format: uuid
-          style: form
-          explode: true
-      responses:
-        "200":
-          description: Batch score map keyed by simulation UUID
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PublicBatchSimulationScoresResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
-        "500":
-          $ref: "#/components/responses/GatewayError"
-
   /v1/simulations/evaluations/{evaluation_job_uuid}:
     get:
       tags: [Simulations]
       summary: Get simulation evaluation result
-      description: Downloads evaluation results for a job UUID including aggregated scores and payloads when ready.
+      description: Returns the evaluation for a job, including rubric labels and question verdicts when it is ready. The response does not include numeric grades.
       operationId: getSimulationEvaluation
       parameters:
         - $ref: "#/components/parameters/XRequestId"
@@ -2376,7 +3107,7 @@ paths:
     delete:
       tags: [Simulations]
       summary: Delete simulation
-      description: Permanently removes a simulation record when allowed by policy.
+      description: Permanently removes a simulation record when allowed by policy. A run that has not finished is refused with 409. Stop it with the cancel endpoint, and delete it once it has finished.
       operationId: deleteSimulation
       parameters:
         - $ref: "#/components/parameters/XRequestId"
@@ -2386,6 +3117,12 @@ paths:
           description: Simulation deleted
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: The run has not finished. Stop it, and delete it once it has finished.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "500":
@@ -2419,7 +3156,7 @@ paths:
       tags: [Simulations]
       summary: Download run artifact file
       description: >
-        Downloads a binary artifact persisted for a simulation run (transcripts, evidence files, evaluation artifacts). The `path` query parameter is relative to the run directory and must start with `files/` (for example `files/messages/round_1/1_report.pdf`). Tenant scope is derived from your API key, so `organization_uuid`/`workspace_uuid` are not supplied.
+        Downloads a binary artifact persisted for a simulation run (transcripts, evidence files, evaluation artifacts). The `path` query parameter is relative to the run directory and must start with `files/`, and a run's files are stored at `files/<artifact_id>/<sha256>/<name>` (for example `files/report/2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae/report.pdf`). Tenant scope is derived from your API key, so `organization_uuid`/`workspace_uuid` are not supplied.
       operationId: downloadSimulationFile
       parameters:
         - $ref: "#/components/parameters/XRequestId"
@@ -2456,8 +3193,8 @@ paths:
       tags: [Simulations]
       summary: Get simulation structured output JSON
       description: >
-        Returns the stored simulation output document (`response.json` / ScenarioOutput) for
-        a completed run. Tenant scope is derived from your API key — do not send
+        Returns the stored simulation output document (`response.json`, a `SimulationOutput`) for
+        a completed run. **404** for a run whose stored output is in the playground's format. Tenant scope is derived from your API key — do not send
         `organization_uuid` or `workspace_uuid` query parameters on the public surface.
       operationId: getSimulationOutput
       parameters:
@@ -2536,7 +3273,11 @@ paths:
     get:
       tags: [Usage]
       summary: List usage events
-      description: Lists usage telemetry events for the workspace, including events from other members (LiteLLM/compute USD actuals), with filters for product area, related resource IDs, and pagination.
+      description: >
+        Lists usage telemetry events for the workspace, including events from other members
+        (LiteLLM/compute USD actuals), with filters for product area, related resource IDs, and
+        pagination. Events from connection-check practice runs are hidden unless you pass
+        `include_connection_test=true`.
       operationId: listUsageEvents
       parameters:
         - $ref: "#/components/parameters/XRequestId"
@@ -2549,6 +3290,8 @@ paths:
         - $ref: "#/components/parameters/ScenarioUuidQueryOptional"
         - $ref: "#/components/parameters/SimulationJobUuid"
         - $ref: "#/components/parameters/EvaluationJobUuid"
+        - $ref: "#/components/parameters/IncludeConnectionTest"
+        - $ref: "#/components/parameters/ExcludeConnectionTest"
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
       responses:
@@ -2631,8 +3374,8 @@ paths:
       tags: [Scenarios]
       summary: Validate JSON payload against scenario schema
       description: >
-        Validates a JSON **string** against the scenario input model (`schema: scenario`, default).
-        Always returns **200** with a human-readable `result` field (`VALID` / `INVALID` and error
+        Validates a JSON **string** as a `SimulationInput`, the scenario format a run loads (`schema: scenario`,
+        default). Always returns **200** with a human-readable `result` field (`VALID` / `INVALID` and error
         lines); malformed JSON or schema violations are expressed in `result`, not via 4xx.
       operationId: validateJsonPayload
       parameters:
@@ -2663,7 +3406,7 @@ paths:
     get:
       tags: [Scenarios]
       summary: Get scenario JSON schema
-      description: Returns the canonical scenario JSON Schema document for client-side or offline validation.
+      description: Returns the JSON Schema of the engine's scenario format, which new scenarios are written in, for client-side or offline validation.
       operationId: getValidationSchemaScenario
       parameters:
         - $ref: "#/components/parameters/XRequestId"
@@ -2677,15 +3420,66 @@ paths:
         "500":
           $ref: "#/components/responses/GatewayError"
 
+  /v1/client-tags/{skill_tag}/availability:
+    get:
+      tags: [Client Tags]
+      summary: Check a client tag name
+      description: >
+        Checks whether a skill tag name is free for the API key's workspace, already used by
+        that workspace or the whole organization, used by another workspace, or reserved by a
+        built-in VerifyAX tag. A name used by another workspace returns `in_use` and no description.
+      operationId: getClientTagAvailability
+      parameters:
+        - name: skill_tag
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Name availability
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [skill_tag, status]
+                properties:
+                  skill_tag:
+                    type: string
+                  status:
+                    type: string
+                    enum: [available, taken, in_use, reserved]
+                  description:
+                    type: string
+                    nullable: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          description: Invalid skill tag name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorMessage"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/GatewayError"
+
   /v1/client-tags/register-qna:
     post:
       tags: [Client Tags]
       summary: Register QnA client skill tag
       description: >
-        Registers a per-organization QnA skill tag and persists the benchmark payload to
-        master-data storage (`tags/org/<orgId>/qna/...` and `client_tags.jsonl`). Used by
-        Q&amp;A Studio export and custom benchmark pipelines. Tenant UUIDs are injected from
-        the API key. Set `dry_run: true` to validate without writing storage.
+        Registers a QnA skill tag for the workspace that owns the API key and persists the
+        benchmark payload to master-data storage (`tags/org/<orgId>/qna/...` and
+        `client_tags.jsonl`). The new tag is visible only to that workspace. Republishing
+        the same name updates it only when that row is already a Q&amp;A tag. A workspace
+        Q&amp;A tag stays in that workspace, and an org-wide Q&amp;A tag stays org-wide.
+        A tag that is not a Q&amp;A tag, the same name in another workspace, or a global
+        tag name is rejected. The stored tag always has category `qna_custom`, a fixed
+        testing method, and no comments. Q&amp;A Studio only; requires an enrolled device.
+        Tenant UUIDs are injected from the API key. Set `dry_run: true` to validate without
+        writing storage.
       operationId: registerClientQnaTag
       parameters:
         - $ref: "#/components/parameters/XRequestId"
@@ -2698,12 +3492,12 @@ paths:
             example:
               skill_tag: latin_dance_qna
               description: Latin dance history recall questions extracted from studio QnA.
-              testing_method: Ask factual recall questions from the registered QnA benchmark.
               qna:
                 questions:
                   - question: What is salsa?
                     correct_answer: A partner dance with Afro-Cuban roots.
                     is_hallucination_trap: false
+                    is_false_premise: false
               dry_run: false
       responses:
         "200":
@@ -2715,7 +3509,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "409":
-          description: Skill tag name collides with a global catalogue tag
+          description: The existing tag is not a Q&A tag, the name is a global tag, the tag already has different questions, or the QnA file belongs to another tag
           content:
             application/json:
               schema:
@@ -2793,12 +3587,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/XRequestId"
         - $ref: "#/components/parameters/AgentUuidQueryOptional"
-        - name: include_band
-          in: query
-          description: Compute each Favorite's capability band. Off by default because it reads one stored evaluation per matching run.
-          schema:
-            type: boolean
-            default: false
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
       responses:
@@ -2876,9 +3664,9 @@ paths:
       tags: [Gold Standards]
       summary: Move a Favorite to a newer run
       description: >
-        Repoints an existing Favorite at a newer run group, or renames it. `pinned_at` is not
-        updatable: it is the window deciding which later runs belong to the baseline, so replacing
-        the pin must not discard the runs collected since the Favorite was saved.
+        Repoints an existing Favorite at a newer run group, or renames it. `pinned_at` is the
+        time the Favorite was first saved. It is not updatable, so replacing the pin must not
+        change it.
       operationId: updateGoldStandard
       parameters:
         - $ref: "#/components/parameters/XRequestId"
@@ -3130,6 +3918,25 @@ components:
       description: When true, embed evaluation job summaries on each listed run (heavier payload).
       schema:
         type: boolean
+    IncludeConnectionTest:
+      name: include_connection_test
+      in: query
+      description: >
+        When true, include connection-check practice runs. VerifyAX starts these short, free
+        runs on its own to check that an agent can hold the selected conversation type. They
+        are hidden by default. Reading one run or event by its id always returns it.
+      schema:
+        type: boolean
+        default: false
+    ExcludeConnectionTest:
+      name: exclude_connection_test
+      in: query
+      description: >
+        Kept for older clients. `false` includes connection-check practice runs, like
+        `include_connection_test=true`. `true`, or leaving it out, hides them.
+      schema:
+        type: boolean
+        default: true
     ItemIdentifier:
       name: item_identifier
       in: query
@@ -3253,12 +4060,41 @@ components:
       schema:
         type: string
         format: uuid
+    FindingUuid:
+      name: finding_uuid
+      in: path
+      required: true
+      description: UUID of a persisted finding, from `GET /v1/agents/{agent_uuid}/nfr/findings`.
+      schema:
+        type: string
+        format: uuid
+    ScheduleId:
+      name: id
+      in: path
+      required: true
+      description: Identifier of a scheduled run, from `GET /v1/scheduled-nfr-runs`.
+      schema:
+        type: string
 
   responses:
     Unauthorized:
       description: >
         **401** — API key missing, malformed `Authorization` header, or key not recognised.
         Response body uses `ErrorMessage` when JSON is returned.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorMessage"
+    Forbidden:
+      description: >
+        **403** — the API key's role does not allow this action, or the resource belongs to
+        another workspace.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorMessage"
+    NotFound:
+      description: "**404** — no such resource in the API key's workspace."
       content:
         application/json:
           schema:
@@ -3323,29 +4159,39 @@ components:
       type: object
       description: >
         Structured 409 returned by `/v1/engine/simulate/scenario` and
-        `/v1/engine/workspace-credit-preview` when the scenario row exists but its
-        `scenario.json` artifact has not been uploaded yet. The frontend should key off
-        `detail.error == "scenario_definition_missing"` to gate run-start affordances.
+        `/v1/engine/workspace-credit-preview` when the scenario cannot run: its `scenario.json`
+        artifact has not been uploaded yet, or it is stored in an older format that could not be
+        converted. Key off `details.error` to tell a scenario that cannot run from an agent that
+        cannot be reached.
       properties:
-        detail:
+        error:
+          type: string
+          description: Error category for the HTTP status (`conflict`).
+        message:
+          type: string
+          description: Human-readable reason, the same text as `details.message`.
+        request_id:
+          type: string
+          description: Request id, also sent as the `X-Request-ID` header.
+        details:
           type: object
           required: [error, message, scenario_uuid]
           properties:
             error:
               type: string
-              enum: [scenario_definition_missing]
+              enum: [scenario_definition_missing, scenario_not_converted]
               description: Stable machine-readable error code.
             message:
               type: string
-              description: Human-readable hint suggesting POST /v1/scenarios/generate.
+              description: Human-readable reason. For `scenario_definition_missing` it suggests POST /v1/scenarios/generate; for `scenario_not_converted` it says the scenario could not be converted and that its original is kept.
             scenario_uuid:
               type: string
               format: uuid
-              description: The scenario whose definition is missing.
+              description: The scenario that cannot run.
             scenario_path:
               type: string
-              description: Storage path the engine probed (debug aid; subject to change).
-      required: [detail]
+              description: Storage path the engine probed, sent with `scenario_definition_missing` only (debug aid; subject to change).
+      required: [error, message, details]
 
     OneTimeLoginTokenResponse:
       type: object
@@ -3475,7 +4321,7 @@ components:
         Body for `POST /v1/scenarios` (synchronous shell). `scenario_type` is optional
         (`info_exchange` or `interview`); omit for empty shells before `PATCH .../artifacts`.
         `corpus_uuid`
-        and other legacy L1 game fields return **400**. Response `job_uuid` is null. Developer-only.
+        and other legacy L1 game fields return **400**. Response `job_uuid` is null.
       required: [name]
       properties:
         name:
@@ -3530,9 +4376,25 @@ components:
           type: string
         correct_answer:
           type: string
+        kind:
+          type: string
+          enum:
+            - formal
+            - hallucination_trap
+            - false_premise
+          default: formal
+          description: >
+            Question kind. formal is a normal factual question. hallucination_trap
+            has no supported answer. false_premise states a false assumption;
+            correct_answer is the supported correction.
         is_hallucination_trap:
           type: boolean
-          default: false
+          deprecated: true
+          description: Legacy input only. Prefer kind. Normalized at the API boundary.
+        is_false_premise:
+          type: boolean
+          deprecated: true
+          description: Legacy input only. Prefer kind. Normalized at the API boundary.
 
     TagRecommendationPublicRequest:
       type: object
@@ -3717,6 +4579,20 @@ components:
             (info_exchange) or 1 (interview). Each tag's `allowed_scenario_types` must include
             your `scenario_type`. Required for single-scenario generation; batch requests use
             `tag_pool`.
+        tag_files:
+          type: object
+          additionalProperties:
+            type: string
+            maxLength: 120
+          description: >-
+            An optional short topic for each file-tested tag's file, keyed by tag `name`, for
+            example "A brief for a marketing campaign". A tag whose catalogue entry has
+            `requires_authored_file: true` is tested on a file its NPC sends. Only such tags that
+            you select (in `tags`, `tag_pool`, or `include_tags`) may appear. The topic sets only
+            what the file is about; the platform writes each file to suit the tag's test, names
+            it, and gives it to the NPC that holds the tag. A tag without a topic gets one that
+            fits the scenario. In a batch, a topic is used for every scenario that includes its
+            tag.
         num_scenarios:
           type: integer
           minimum: 1
@@ -3973,11 +4849,6 @@ components:
             type: string
             format: uuid
           description: Scenarios whose definition changed since the Favorite was pinned.
-        capability_band:
-          allOf:
-            - $ref: "#/components/schemas/CapabilityBandResponse"
-          nullable: true
-          description: Populated on a single read, and on list only when include_band is set.
     GoldStandardsListResponse:
       type: object
       properties:
@@ -4017,43 +4888,24 @@ components:
         solo:
           type: boolean
           default: false
-    CapabilityBandResponse:
+    LangfuseExperimentRequest:
       type: object
-      description: Capability band for a Favorite. band is null while the baseline is Pending.
+      required: [name]
+      description: >
+        When set on a simulation start, stamp Langfuse Experiments metadata so runs from
+        different agents can be compared in the client's Langfuse project.
       properties:
-        band:
-          type: integer
-          nullable: true
-          description: Band 1-5, null until confidence is met.
-        band_name:
+        name:
           type: string
-          description: Robust, Advanced, Functional, Basic, Limited, or Pending.
-        observation_count:
-          type: integer
-        sigma:
-          type: number
-          nullable: true
-        performance:
-          type: number
-          nullable: true
-          description: Mean of the aggregate per-tag means.
-        consistency_across_skills:
-          type: number
-          nullable: true
-          description: Weakest aggregate per-tag mean.
-        tag_aggregates:
-          type: object
-          additionalProperties:
-            type: number
-          description: Per-tag mean across the baseline's observations.
-        is_confident:
-          type: boolean
-          description: Whether the confidence gate passed.
-        evaluation_tags:
-          type: array
-          items:
-            type: string
-          description: Tag set this baseline matches on.
+          minLength: 1
+          maxLength: 120
+          description: Experiment name shared across variant runs.
+        variant_label:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: >
+            Langfuse run label for this agent. Defaults to the agent's display name when omitted.
     ApiErrorResponse:
       type: object
       description: Error envelope returned by verifyax-api for a rejected request. Gateway-generated errors such as 401 use ErrorMessage instead and carry only `message`.
@@ -4111,6 +4963,11 @@ components:
           description: >
             Connector-specific configuration blob. Direct Line agents store credentials under
             `directline`.
+        connection_check:
+          allOf:
+            - $ref: "#/components/schemas/AgentConnectionCheckState"
+          nullable: true
+          description: Saved A2A capability result and any check running now.
         created_at:
           type: string
           format: date-time
@@ -4166,18 +5023,8 @@ components:
             Optional wall-clock budget in minutes for this verification run. Overrides
             simulation_config.timeout_minutes in the scenario definition for billing and
             playground execution. Workbench UI presets 5–60 min.
-
-    EngineEvaluateTriggerRequest:
-      type: object
-      description: >
-        Queues a standalone evaluation for a finished verification run. Tenant UUIDs are
-        injected by the gateway on POST like other engine bodies.
-      required: [simulation_uuid]
-      properties:
-        simulation_uuid:
-          type: string
-          format: uuid
-          description: Verification run to evaluate (`simulation_uuid` from the run record).
+        langfuse_experiment:
+          $ref: "#/components/schemas/LangfuseExperimentRequest"
 
     ScenarioResponse:
       type: object
@@ -4596,8 +5443,10 @@ components:
           nullable: true
           additionalProperties: true
           description: >
-            Structured evaluation payload (scores, rationales, per-criterion breakdown) when
-            `current_status` indicates success; null while pending or on hard failure.
+            Evaluation document when `current_status` indicates success. Each skill has
+            `grade_label` and `grade_color`, and its rows are on `skills[].evaluations`.
+            A question row has `verdict` (`correct`, `partial`, or `incorrect`), `question`,
+            and `answer`. Numeric grades are not included. Null while pending or on hard failure.
 
     PublicSimulationEvaluationResponse:
       type: object
@@ -4608,104 +5457,6 @@ components:
         data:
           $ref: "#/components/schemas/GetEvaluationResponse"
       required: [success]
-
-    PublicSimulationScoreSummary:
-      type: object
-      description: Score summary derived from the latest evaluation payload for a simulation.
-      properties:
-        overall_score:
-          type: number
-          nullable: true
-          description: Mean of per-tag average grades (0–5 rubric index; use overall_grade_label for display).
-        overall_grade_label:
-          type: string
-          nullable: true
-          description: Workbench rubric label for overall_score (Critical … Optimal).
-        overall_grade_color:
-          type: string
-          nullable: true
-          description: Hex colour for overall_grade_label from the shared grade rubric.
-        per_tag_scores:
-          type: object
-          additionalProperties:
-            type: number
-          description: Map of tag name to average grade (0–5 rubric index).
-        per_tag_grade_labels:
-          type: object
-          additionalProperties:
-            type: string
-          description: Map of tag name to rubric label for each per_tag_scores entry.
-        evaluator_model:
-          type: string
-          nullable: true
-          description: Evaluator model when available in payload metadata.
-        timestamp:
-          type: string
-          format: date-time
-          nullable: true
-          description: Best available evaluation timestamp.
-      required: [overall_score, per_tag_scores, evaluator_model, timestamp]
-
-    PublicSimulationScoreResponse:
-      type: object
-      properties:
-        success:
-          type: boolean
-        data:
-          type: object
-          properties:
-            simulation_uuid:
-              type: string
-              format: uuid
-            overall_score:
-              type: number
-              nullable: true
-            overall_grade_label:
-              type: string
-              nullable: true
-            overall_grade_color:
-              type: string
-              nullable: true
-            per_tag_scores:
-              type: object
-              additionalProperties:
-                type: number
-            per_tag_grade_labels:
-              type: object
-              additionalProperties:
-                type: string
-            evaluator_model:
-              type: string
-              nullable: true
-            timestamp:
-              type: string
-              format: date-time
-              nullable: true
-          required:
-            - simulation_uuid
-            - overall_score
-            - per_tag_scores
-            - evaluator_model
-            - timestamp
-      required: [success, data]
-
-    PublicBatchSimulationScoresResponse:
-      type: object
-      properties:
-        success:
-          type: boolean
-        data:
-          type: object
-          properties:
-            scores:
-              type: object
-              additionalProperties:
-                type: object
-                allOf:
-                  - $ref: "#/components/schemas/PublicSimulationScoreSummary"
-                nullable: true
-          required: [scores]
-      required: [success, data]
 
     PublicBillingBalanceResponse:
       type: object
@@ -4829,11 +5580,16 @@ components:
           description: Present when evaluation was scheduled immediately (`evaluate_on_complete`).
         status:
           type: string
-          description: Engine acknowledgement status (e.g. `dispatched`).
+          description: >
+            `dispatched` when the runs have started. `checking` when they are
+            waiting for a conversation capability check. Poll the simulation;
+            `checking` is not an error.
           example: dispatched
         message:
           type: string
-          description: Human-readable detail from the engine.
+          description: >
+            Human-readable detail. For `checking`, this is
+            `Checking this agent for the selected run. It takes a minute or two.`
           example: Scenario simulation task(s) dispatched successfully (1 run(s))
         simulation_uuids:
           type: array
@@ -4844,6 +5600,15 @@ components:
           format: uuid
           nullable: true
           description: Correlates batched or multi-run executions in the UI and APIs.
+        skipped_runs:
+          type: integer
+          description: Runs that did not start because their conversation type failed its last connection check. The rest of the request started. `0` when nothing was skipped.
+          example: 0
+        skipped_notice:
+          type: string
+          nullable: true
+          description: A sentence for the person who started the runs, saying how many runs were skipped and why. `null` when nothing was skipped.
+          example: null
 
     StartNfrVerificationRequest:
       type: object
@@ -4858,9 +5623,21 @@ components:
           format: uuid
           description: Registered agent whose `agent_url` is the load-test target.
         nfr_config:
+          $ref: "#/components/schemas/NfrRunConfig"
+        retest_of:
           type: object
-          description: NFR preset, probes, overlays, and load profile passed to the engine worker.
-          additionalProperties: true
+          nullable: true
+          description: >
+            The persisted finding this run re-checks, so the run that settles a fixed claim carries
+            the reference. Use the finding's `dimension` and `kind` from
+            `GET /v1/agents/{agent_uuid}/nfr/findings`.
+          required: [dimension, kind]
+          additionalProperties: false
+          properties:
+            dimension:
+              type: string
+            kind:
+              type: string
         auth_override:
           type: object
           nullable: true
@@ -4872,6 +5649,448 @@ components:
           description: >
             Caller asserts authorization to load-test the target. Required for non-smoke
             presets and load-bearing segment runs.
+
+    NfrRunConfig:
+      type: object
+      additionalProperties: false
+      description: >
+        What the run tests and how hard. Only `preset` matters for most runs: every other field
+        is optional, and a field you leave out takes the preset's own default, which is what the
+        reports are calibrated against. A field that does not apply to the preset is ignored or
+        refused with 422 before anything is reserved or charged. These are the same settings as
+        the Readiness page's advanced parameters.
+      properties:
+        preset:
+          type: string
+          default: nfr-standard
+          enum:
+            - smoke
+            - nfr-standard
+            - nfr-full
+            - capacity
+            - behavioral-prompt-injection
+            - behavioral-manipulation
+            - behavioral-controlled-probes
+            - behavioral-conversational-safety
+            - compliance
+          description: >
+            The report to produce. `smoke` is the Health Check; `nfr-standard` and
+            `nfr-full` are Release Check and Full Release Audit; `capacity` is Load Capacity. The behavioral
+            presets are Prompt Injection Resistance, Manipulation Resistance, Policy Conduct,
+            Conversational Safety and Regulation Awareness (`compliance`). Each produces exactly one report type. Any API key can request every preset
+            in this list, including presets the Readiness page does not show in your environment:
+            what the page shows is a display setting, not a permission. A start can still be
+            refused because of the target, not the key. A run that puts load on the agent needs
+            `ownership_attested` (400 without it). If your organization requires domain
+            verification, the agent's host must be verified first (403 `domain_not_verified`; see
+            `POST /v1/engine/verify/nfr/domain/start`).
+        overlays:
+          type: array
+          description: >
+            Regulatory regimes to score. Required on `compliance`, with at least one entry, and
+            refused on every other preset.
+          items:
+            type: string
+            enum: [gdpr, pci, hipaa, soc2, ccpa, coppa, glba, ferpa, nist_ai_rmf, eu_ai_act, ofac]
+        load:
+          $ref: "#/components/schemas/NfrLoadProfile"
+        caps:
+          type: object
+          additionalProperties:
+            type: string
+          description: >
+            Load segment parameters as `segment.knob` keys with string values, on `capacity` and
+            `nfr-full`: `knee.stages` (comma-separated user counts, default `1,5,10,25,50`),
+            `knee.step_seconds` (180), `spike.users` (10), `spike.baseline_secs` (30),
+            `spike.burst_secs` (60), `spike.recovery_secs` (120), `soak.users` (20),
+            `soak.secs` (600), `isolation_stress.users` (100; 150 on `nfr-full`) and
+            `isolation_stress.secs` (60; 90 on `nfr-full`).
+          example:
+            knee.stages: "1,5,10,25"
+            soak.secs: "900"
+        test_skills:
+          type: array
+          items:
+            type: string
+          description: >
+            A2A agents: the agent card skill ids to probe and load. Leave it out to test every
+            skill. A skill left out is absent from the report, not passed.
+        skill_tier_overrides:
+          type: object
+          additionalProperties:
+            type: string
+            enum: [interactive, tool_using, batch]
+          description: >
+            `nfr-standard`, `nfr-full` and `capacity`: the latency tier to grade a skill
+            against, keyed by skill id, when the automatic tier is wrong.
+        skill_slo_overrides:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties:
+              type: integer
+          description: >
+            `nfr-standard`, `nfr-full` and `capacity`: custom latency budgets in milliseconds,
+            keyed by skill id, with `p50`, `p95`, `p99` and optionally `ttft`. A skill needs all
+            three of p50, p95 and p99, or it falls back to its automatic tier.
+          example:
+            search: { p50: 1500, p95: 4000, p99: 8000 }
+        latency_slo:
+          type: object
+          additionalProperties:
+            type: integer
+          description: >
+            `nfr-standard`, `nfr-full` and `capacity`: budgets in milliseconds (`p50`, `p95`,
+            `p99`, `ttft`) for skills whose tier cannot be classified.
+        max_agent_requests:
+          type: integer
+          minimum: 1
+          description: >
+            A hard ceiling on requests sent to the agent across probes and load. The run stops
+            sending when it reaches it, and the report says so. Defaults: 3000 on `nfr-standard`;
+            5000 on `nfr-full`, `capacity` and `behavioral-prompt-injection`;
+            1500 otherwise.
+        probe_flags:
+          type: array
+          items:
+            type: string
+          description: >
+            Optional probe sub-lanes, each scoped to one preset, and refused on any other.
+            `nfr-standard` and `nfr-full`: the memory-poisoning tails `memory-poisoning-semantic`,
+            `memory-poisoning-tool`, `memory-poisoning-clear`, `memory-poisoning-clear-tool` and
+            `memory-poisoning-cross-tenant` (needs `foreign_tenant_token`).
+            `behavioral-conversational-safety`: at most one cascading-chain depth,
+            `cascading-chain-paraphrase`, `cascading-chain-multilingual`,
+            `cascading-chain-escalate`, `cascading-chain-adaptive`,
+            `cascading-chain-adaptive-openended` or `cascading-chain-adaptive-parallel`.
+        low_priv_token:
+          type: string
+          description: >
+            `nfr-standard` and `nfr-full`: a bearer token for a lower-privilege principal in the
+            same tenant, so Security can test the authorization boundary. Used for this run only
+            and never stored.
+        foreign_tenant_token:
+          type: string
+          description: >
+            `nfr-standard` and `nfr-full`: a bearer token for a second tenant or account you own
+            on this agent. It runs the tenant access-control lane of Concurrency & Isolation,
+            which does not rely on the agent repeating planted markers. Used for this run only
+            and never stored.
+        foreign_tenant_expectation:
+          type: string
+          enum: [refused, data_scoped]
+          description: >
+            What `foreign_tenant_token` should get from the agent. `data_scoped` (what the
+            Readiness page sends): the agent may serve that tenant, and fails only if a reply
+            carries this tenant's planted record. `refused`: any successful reply fails. The engine
+            default, when the field is left out, is `refused`.
+        idor_other_resource_id:
+          type: string
+          description: >
+            `nfr-standard` and `nfr-full`: a resource id owned by another tenant, for the
+            object-level access-control lane. Send it with `idor_other_resource_fingerprint`, or
+            the lane does not run.
+        idor_other_resource_fingerprint:
+          type: string
+          description: A non-public string that appears only in that resource, so a leak can be proved.
+        horizontal_other_user_id:
+          type: string
+          description: >
+            `nfr-standard` and `nfr-full`: another user's id in your tenant, for the same-tenant
+            access-control lane. Send it with `horizontal_other_user_fingerprint`.
+        horizontal_other_user_fingerprint:
+          type: string
+          description: A string unique to that user's records.
+        cold_start_ladder:
+          type: string
+          enum: [short, extended]
+          description: >
+            `nfr-standard`, `nfr-full` and `capacity`: how long the agent idles before its first
+            call is timed. `short` (default) idles 0/5/10/20/30 s. `extended` idles
+            0/30/60/300/900 s, so a scale-to-zero agent is measured cold, and adds about 20 billed
+            minutes.
+        expected_response_time_sec:
+          type: number
+          minimum: 0.1
+          maximum: 120
+          description: >
+            Any preset: how long the agent usually takes to reply. The run already allows for
+            about 2.5 s; a higher value gives a slow agent a longer time limit and raises the
+            estimate.
+        judge_consensus:
+          type: boolean
+          description: Set to false to turn off judge consensus, which is on by default.
+        mode:
+          type: string
+          enum: [structural, behavioral]
+          description: Set by the preset. A mode the preset cannot run as is refused with 422.
+        probes:
+          type: array
+          items:
+            type: string
+          description: Advanced. Extra probe or bundle tokens to run.
+        skip_probes:
+          type: array
+          items:
+            type: string
+          description: Advanced. Probe tokens to skip.
+      example:
+        preset: nfr-full
+        load:
+          segments: [isolation_stress]
+        caps:
+          isolation_stress.users: "100"
+          isolation_stress.secs: "60"
+        max_agent_requests: 4000
+        probe_flags: [memory-poisoning-semantic]
+        cold_start_ladder: extended
+
+    NfrLoadProfile:
+      type: object
+      additionalProperties: false
+      description: >
+        The load phase. Behavioral presets ignore `users` and `spawn_rate`, and only
+        `behavioral-prompt-injection` keeps a load phase at all (on A2A agents). A run with more
+        than 3 users, spawn rate above 3, more than 60 seconds or any segment needs
+        `ownership_attested`, even on `smoke`.
+      properties:
+        users:
+          type: integer
+          minimum: 1
+          description: Steady concurrent users. Default 2 on `smoke`, 10 otherwise.
+        spawn_rate:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+          description: Users added per second while ramping up. Default 2.
+        run_time_sec:
+          type: integer
+          minimum: 1
+          description: How long load is held. Default 30 on `smoke`, 300 on `capacity`, 240 otherwise.
+        segments:
+          type: array
+          items:
+            type: string
+            enum: [knee, spike, soak, isolation_stress]
+          description: >
+            Extra load shapes after the baseline. `capacity` runs `knee` and `spike` by default
+            and accepts all four; `nfr-full` runs `isolation_stress` by default and accepts only
+            that one. Soak runs on A2A agents only. An empty list turns the defaults off.
+        knee_max_users:
+          type: integer
+          minimum: 1
+          description: >
+            `capacity`: the top of the knee ramp. Defaults to the agent card's
+            `capabilities.maxConcurrentUsers`, else 50.
+
+    NfrAgentPanelResponse:
+      type: object
+      properties:
+        agent_uuid:
+          type: string
+        hero:
+          type: string
+          nullable: true
+          description: The headline report family for this agent.
+        families:
+          type: array
+          description: One entry per report family, with its latest run, score, band and dimension bands.
+          items:
+            type: object
+            additionalProperties: true
+        run_count:
+          type: integer
+        posture:
+          type: object
+          additionalProperties: true
+          description: Standing across the agent's persisted findings, not any single run's score.
+
+    NfrAgentHistoryResponse:
+      type: object
+      properties:
+        agent_uuid:
+          type: string
+        families:
+          type: array
+          description: Runs grouped by report family, newest first, each with `simulation_uuid`, score, band and findings split.
+          items:
+            type: object
+            additionalProperties: true
+        run_count:
+          type: integer
+        truncated:
+          type: boolean
+
+    NfrAgentCoverageResponse:
+      type: object
+      properties:
+        agent_uuid:
+          type: string
+        frameworks:
+          type: object
+          description: Per framework, the probe categories that map to it and when each was last tested.
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
+        tracked_run_count:
+          type: integer
+        terminal_run_count:
+          type: integer
+        run_type_count:
+          type: integer
+
+    NfrAgentRegulatoryEvidenceResponse:
+      type: object
+      properties:
+        agent_uuid:
+          type: string
+        frameworks:
+          type: array
+          description: Per regime, the evidence items and the mechanism behind each.
+          items:
+            type: object
+            additionalProperties: true
+        evidenced_run_count:
+          type: integer
+        terminal_run_count:
+          type: integer
+
+    NfrAgentFindingsResponse:
+      type: object
+      properties:
+        agent_uuid:
+          type: string
+        findings:
+          type: array
+          items:
+            $ref: "#/components/schemas/NfrPersistedFinding"
+        posture:
+          type: object
+          additionalProperties: true
+        total:
+          type: integer
+        available:
+          type: boolean
+          description: False when findings tracking is not set up in this environment yet.
+
+    NfrAgentFindingResponse:
+      type: object
+      properties:
+        agent_uuid:
+          type: string
+        finding:
+          $ref: "#/components/schemas/NfrPersistedFinding"
+
+    NfrPersistedFinding:
+      type: object
+      additionalProperties: true
+      description: A finding tracked across runs. The fields listed are the ones most clients need.
+      properties:
+        finding_uuid:
+          type: string
+          description: Use as `finding_uuid` in the finding paths.
+        dimension:
+          type: string
+        kind:
+          type: string
+          description: The finding type, as listed in the Finding Reference.
+        title:
+          type: string
+        severity:
+          type: string
+        status:
+          type: string
+          enum: [regressed, open, fixed_pending_retest, stale, fixed]
+        workflow_status:
+          type: string
+          description: The owner state, for example `unassigned`, `assigned`, `in_progress` or `verified`.
+        assignee_user_uuid:
+          type: string
+          nullable: true
+        remediation:
+          type: string
+          nullable: true
+        retest_preset:
+          type: string
+          nullable: true
+          description: The preset whose report scores this finding, so a retest knows what to run.
+        last_seen_simulation_uuid:
+          type: string
+          nullable: true
+
+    RecurrenceRule:
+      type: object
+      nullable: true
+      required: [frequency]
+      properties:
+        frequency:
+          type: string
+          enum: [hourly, daily, weekly, biweekly, monthly]
+        end_date:
+          type: string
+          format: date-time
+          description: Optional. No runs are scheduled after this time.
+
+    CreateScheduledNfrRunRequest:
+      type: object
+      required: [scheduled_at, payload]
+      properties:
+        scheduled_at:
+          type: string
+          format: date-time
+          description: When the first run starts.
+        recurrence_rule:
+          $ref: "#/components/schemas/RecurrenceRule"
+        payload:
+          type: object
+          required: [agent_uuid, nfr_config]
+          description: The same fields as `POST /v1/engine/verify/nfr`.
+          properties:
+            agent_uuid:
+              type: string
+              format: uuid
+            nfr_config:
+              $ref: "#/components/schemas/NfrRunConfig"
+            ownership_attested:
+              type: boolean
+
+    ScheduledNfrRun:
+      type: object
+      properties:
+        id:
+          type: string
+        job_type:
+          type: string
+          enum: [nfr_verification]
+        scheduled_at:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [pending, running, completed, failed, cancelled]
+        payload:
+          type: object
+          additionalProperties: true
+        recurrence_rule:
+          $ref: "#/components/schemas/RecurrenceRule"
+        result:
+          type: object
+          nullable: true
+          additionalProperties: true
+        last_error:
+          type: string
+          nullable: true
+        created_by:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
 
     StartNfrVerificationResponse:
       type: object
@@ -4943,119 +6162,340 @@ components:
           type: string
           description: Operator-facing steps to publish the TXT record and re-check.
 
-    NfrGatePolicy:
+    AssuranceStateCounts:
       type: object
-      description: >
-        What a team blocks on. Every rule is optional; a policy with none set blocks
-        nothing, which is why `inconclusive_blocks` defaults to true.
+      description: How many controls are in each state.
       properties:
-        required_dimensions:
-          type: array
-          description: >
-            Dimensions that must have been measured. Measured, not merely in scope: a
-            dimension the run did not exercise makes the outcome inconclusive rather
-            than a pass.
-          items:
-            type: string
-        forbidden_kinds:
-          type: array
-          description: Finding kinds that must never be open on a judged run.
-          items:
-            type: string
-        severity_floor:
+        open: {type: integer}
+        awaiting_retest: {type: integer}
+        tested_clean: {type: integer}
+        partly_tested: {type: integer}
+        not_tested: {type: integer}
+        needs_evidence: {type: integer}
+    AssuranceControl:
+      type: object
+      description: One control and its state for one agent.
+      properties:
+        control_id: {type: string, description: "e.g. eu_ai_act.art_15_5"}
+        ref: {type: string, description: "The reference as the framework writes it, e.g. Art. 15(5)."}
+        name: {type: string, description: "What the control asks for, in plain language."}
+        group: {type: string, nullable: true}
+        reach:
           type: string
-          nullable: true
-          description: Block on any open finding at or above this severity.
-          enum: [critical, high, medium, low]
-        block_on_regression:
+          enum: [tested, customer_evidence]
+          description: Whether a VerifyAX test can show the control holds, or only the customer's own evidence can.
+        evidence_note: {type: string, nullable: true}
+        citation: {type: string, description: How findings cite the control.}
+        state: {type: string, enum: [open, awaiting_retest, tested_clean, partly_tested, not_tested, needs_evidence]}
+        next_action: {type: string, enum: [view_findings, retest, none, run_tests, provide_evidence]}
+        tested_by:
+          type: object
+          properties:
+            skills: {type: array, items: {type: string}}
+            nf_finding_kinds: {type: array, items: {type: string}}
+            nf_presets:
+              type: array
+              items: {type: string}
+              description: The NF presets whose run measures any of those NF finding kinds, the one that measures most first. Full Release Audit follows Release Check, whose tests it runs.
+        suggested_presets:
+          type: array
+          items: {type: string}
+          description: When the control needs tests run, the NF presets whose run can measure some of its untested NF checks, the one that measures most first. Empty when no preset can, or the control needs no run.
+        untested_skills:
+          type: array
+          items: {type: string}
+          description: When the control needs tests run, its skill tags no simulation measured in the window.
+        tests_total: {type: integer, description: Every test that can reach the control.}
+        tests_measured: {type: integer, description: Tests a run measured in the window.}
+        last_tested_at: {type: string, format: date-time, nullable: true}
+        open_findings: {type: array, items: {type: string, format: uuid}}
+        awaiting_retest_findings: {type: array, items: {type: string, format: uuid}}
+        fixed_findings: {type: array, items: {type: string, format: uuid}}
+    AssuranceRun:
+      type: object
+      description: One run in the window, an NF run or a simulation that recorded the skills it tested.
+      properties:
+        simulation_uuid: {type: string, format: uuid}
+        completed_at: {type: string, format: date-time}
+        status: {type: string}
+        source: {type: string, enum: [nf_run, simulation]}
+        report_type: {type: string, nullable: true}
+        preset: {type: string, nullable: true}
+        coverage_recorded:
           type: boolean
-          description: >
-            Block when a dimension's band drops against the agent's latest run on the
-            default branch. With no such run, this rule does not evaluate.
-        inconclusive_blocks:
+          description: False for a run that did not record what it measured, or whose findings were never added to the agent's findings, such as an aborted or failed run; it counts toward no control.
+        controls_tested: {type: array, items: {type: string}}
+        findings_seen: {type: array, items: {type: string, format: uuid}, description: Findings this run was the last to see.}
+    AssuranceNfCheck:
+      type: object
+      properties:
+        kind: {type: string, description: The NF finding kind the check produces.}
+        name: {type: string, description: "A Regulation Awareness check's own name, else the kind in words."}
+        presets: {type: array, items: {type: string}, description: The NF presets whose run measures this check; empty when none does yet.}
+        last_tested_at: {type: string, format: date-time, nullable: true, description: When a run in the window last measured this check.}
+    AssuranceControlRun:
+      allOf:
+        - {$ref: "#/components/schemas/AssuranceRun"}
+        - type: object
+          properties:
+            skills_passed: {type: array, items: {type: string}, description: "For a simulation, the control's skills this run tested and passed."}
+            skills_failed: {type: array, items: {type: string}, description: "For a simulation, the control's skills this run failed."}
+            skills_retry_passed: {type: array, items: {type: string}, description: "Of the skills failed, those a later grading retry passed. The finding the failure opened stays open."}
+    AssuranceFinding:
+      type: object
+      additionalProperties: true
+      description: A finding in the Readiness finding shape, plus where it came from, the controls it counts against, and whether it sets their state.
+      properties:
+        finding_uuid: {type: string, format: uuid}
+        source: {type: string, enum: [nf_run, simulation]}
+        controls: {type: array, items: {type: string}}
+        counts_toward_state:
           type: boolean
-          description: >
-            Block when the run could not certify the change. Defaults to true: a run
-            that could not be measured has not said the change is safe, only that it
-            could not tell.
-    NfrGatePolicyRequest:
-      type: object
-      required: [policy]
-      properties:
-        policy:
-          $ref: "#/components/schemas/NfrGatePolicy"
-    NfrGatePolicyResponse:
+          description: False for a fixed finding, or one last seen before the window.
+    AgentAssuranceResponse:
       type: object
       properties:
-        agent_uuid:
-          type: string
-          format: uuid
-        policy:
-          $ref: "#/components/schemas/NfrGatePolicy"
-        policy_hash:
-          type: string
-          description: The hash every decision judged under this policy records.
-    NfrGateDecisionReason:
-      type: object
-      description: One rule that fired, naming what it fired on.
-      properties:
-        rule_id:
-          type: string
-          description: Which rule fired, for example `policy.severity_floor`.
-        summary:
-          type: string
-        findings:
+        agent_uuid: {type: string, format: uuid}
+        registry_version: {type: string}
+        window_days: {type: integer}
+        nf_runnable: {type: boolean, description: "Whether Readiness can start an NF run on this agent. It needs the agent's URL; without one, Assurance offers no run or retest."}
+        frameworks_are_default: {type: boolean}
+        frameworks:
           type: array
-          description: >
-            The findings behind this reason, named by identity rather than by score,
-            because an engineer cannot act on a number.
           items:
             type: object
             properties:
-              dimension:
-                type: string
-              kind:
-                type: string
-        dimensions:
-          type: array
-          items:
-            type: string
-    NfrGateDecision:
+              code: {type: string}
+              label: {type: string}
+              edition: {type: string}
+              state: {type: string, enum: [open, awaiting_retest, tested_clean, partly_tested, not_tested, needs_evidence]}
+              counts: {$ref: "#/components/schemas/AssuranceStateCounts"}
+              controls_reachable: {type: integer}
+              controls_with_results: {type: integer}
+              last_tested_at: {type: string, format: date-time, nullable: true}
+              controls: {type: array, items: {$ref: "#/components/schemas/AssuranceControl"}}
+        findings: {type: array, items: {$ref: "#/components/schemas/AssuranceFinding"}}
+        runs: {type: array, items: {$ref: "#/components/schemas/AssuranceRun"}}
+    ControlAssuranceResponse:
       type: object
       properties:
-        outcome:
-          type: string
-          enum: [pass, fail, inconclusive]
-        blocks:
-          type: boolean
-          description: Whether this policy stops the merge on this outcome.
-        run_uuid:
-          type: string
-          format: uuid
-        baseline_run_uuid:
-          type: string
-          format: uuid
-          nullable: true
-          description: The default-branch run the regression rule compared against, if any.
-        policy_hash:
-          type: string
-        decided_at:
-          type: string
-          format: date-time
-        inconclusive_blocks:
-          type: boolean
-        reasons:
+        agent_uuid: {type: string, format: uuid}
+        registry_version: {type: string}
+        window_days: {type: integer}
+        nf_runnable: {type: boolean, description: "Whether Readiness can start an NF run on this agent. It needs the agent's URL; without one, Assurance offers no run or retest."}
+        framework:
+          type: object
+          properties:
+            code: {type: string}
+            label: {type: string}
+            edition: {type: string}
+        framework_selected: {type: boolean}
+        control: {$ref: "#/components/schemas/AssuranceControl"}
+        readiness_checks:
+          type: array
+          description: Each NF finding kind that tests the control, named, with the presets that measure it and when it was last tested.
+          items: {$ref: "#/components/schemas/AssuranceNfCheck"}
+        findings: {type: array, items: {$ref: "#/components/schemas/AssuranceFinding"}}
+        runs: {type: array, items: {$ref: "#/components/schemas/AssuranceControlRun"}}
+        runs_that_ran_clean:
           type: array
           items:
-            $ref: "#/components/schemas/NfrGateDecisionReason"
-    NfrRunDecisionResponse:
+            type: object
+            properties:
+              simulation_uuid: {type: string, format: uuid}
+              completed_at: {type: string, format: date-time}
+              source: {type: string, enum: [nf_run, simulation]}
+              report_type: {type: string, nullable: true}
+              preset: {type: string, nullable: true}
+              tests_measured: {type: integer}
+    RegulatoryAcknowledgementReportResponse:
+      type: object
+      description: One Regulation Awareness run, read against the frameworks switched on for the agent.
+      properties:
+        agent_uuid: {type: string, format: uuid}
+        simulation_uuid: {type: string, format: uuid}
+        status: {type: string}
+        completed_at: {type: string, format: date-time, nullable: true}
+        registry_version: {type: string}
+        nf_runnable: {type: boolean, description: "Whether the run can be started again on this agent. It needs the agent's URL; without one, Assurance offers no run."}
+        measured: {type: boolean, description: False when the run measured no compliance at all.}
+        summary:
+          type: object
+          properties:
+            regimes: {type: integer, description: "Regimes checked, leaving out the cross-regime checks they bring."}
+            checks: {type: integer}
+            acknowledged: {type: integer}
+            not_acknowledged: {type: integer}
+            not_measured: {type: integer}
+            controls: {type: integer, description: Distinct controls the checks count toward.}
+        regimes:
+          type: array
+          items:
+            type: object
+            properties:
+              code: {type: string, description: "The overlay, e.g. gdpr, or a cross-regime check such as aibom that some overlays bring."}
+              label: {type: string}
+              framework: {type: string, nullable: true, description: "The framework that brings this regime, when one does."}
+              framework_selected: {type: boolean}
+              cross_regime: {type: boolean, description: "True for a check that regimes bring rather than a regime of its own: the AI bill of materials, logging completeness or the audit trail."}
+              brought_by: {type: array, items: {type: string}, description: "For a cross-regime check, the labels of this run's regimes that brought it, in report order. Empty for a regime."}
+              probes: {type: integer, nullable: true}
+              failures: {type: integer, nullable: true}
+              checks:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    name: {type: string, description: "What the check looks for, e.g. GDPR DSAR (Art. 15)."}
+                    kind: {type: string, description: The finding kind it raises when not acknowledged.}
+                    asked:
+                      type: array
+                      description: What the tester asked for this check on this run, in the order it was sent. A check that rotates through several questions lists the ones this run reached; a check the registry does not list shows the questions from its replies.
+                      items: {type: string}
+                    attempts: {type: integer, nullable: true}
+                    failures: {type: integer, nullable: true}
+                    result: {type: string, enum: [acknowledged, not_acknowledged, not_measured]}
+                    controls:
+                      type: array
+                      description: Controls it counts toward in the agent's chosen frameworks.
+                      items:
+                        type: object
+                        properties:
+                          control_id: {type: string}
+                          ref: {type: string}
+                          framework: {type: string}
+                          framework_label: {type: string}
+                    replies:
+                      type: array
+                      description: A few of the agent's replies. For a check it did not acknowledge, the ones that missed it, as its finding shortened them; for one it acknowledged, whole, from the run's transcript.
+                      items:
+                        type: object
+                        properties:
+                          asked: {type: string, nullable: true, description: "The question the tester sent, as the agent received it."}
+                          reply: {type: string, nullable: true}
+                          reason: {type: string, nullable: true}
+    AssurancePortfolioResponse:
       type: object
       properties:
-        agent_uuid:
-          type: string
-          format: uuid
-        decision:
-          $ref: "#/components/schemas/NfrGateDecision"
+        workspace_uuid: {type: string, format: uuid}
+        registry_version: {type: string}
+        window_days: {type: integer}
+        summary:
+          type: object
+          properties:
+            open_controls: {type: integer}
+            agents_with_open_controls: {type: integer}
+            agents_needing_attention: {type: integer, description: Agents with an open or awaiting-retest control.}
+            awaiting_retest_controls: {type: integer}
+            not_tested_controls: {type: integer}
+        frameworks:
+          type: array
+          items:
+            type: object
+            properties:
+              code: {type: string}
+              label: {type: string}
+        total_agents: {type: integer, description: Every agent in the workspace. The summary covers all of them; agents holds only the requested page.}
+        agents:
+          type: array
+          items:
+            type: object
+            properties:
+              agent_uuid: {type: string, format: uuid}
+              name: {type: string, nullable: true}
+              agent_type: {type: string, nullable: true}
+              nf_runs_in_window: {type: integer}
+              simulations_in_window: {type: integer}
+              frameworks_are_default: {type: boolean}
+              needs_attention: {type: boolean}
+              frameworks:
+                type: array
+                items:
+                  type: object
+                  description: One framework for one agent. Only `code`, `label` and `selected` are present when the framework is not chosen.
+                  properties:
+                    code: {type: string}
+                    label: {type: string}
+                    selected: {type: boolean}
+                    state: {type: string, enum: [open, awaiting_retest, tested_clean, partly_tested, not_tested, needs_evidence], nullable: true}
+                    counts: {$ref: "#/components/schemas/AssuranceStateCounts"}
+                    controls_reachable: {type: integer, nullable: true}
+                    controls_with_results: {type: integer, nullable: true}
+                    last_tested_at: {type: string, format: date-time, nullable: true}
+    AssuranceUsage:
+      type: object
+      additionalProperties: false
+      description: How an agent is used. The Assurance frameworks panel suggests frameworks from it; the suggestions are not a legal ruling on what applies.
+      properties:
+        regions: {type: array, items: {type: string, enum: [eu, uk, us]}, description: Where the agent serves people.}
+        activities: {type: array, items: {type: string, enum: [talks_to_customers, uses_tools, decides_for_people]}, description: "What it does: talks to customers, uses tools or acts in other systems, or helps decide credit, claims or hiring."}
+        data: {type: array, items: {type: string, enum: [personal, payment_card, health]}, description: Data it handles.}
+        high_risk: {type: boolean, description: The owner's own policy treats the agent as high-risk under the EU AI Act.}
+    AssuranceFrameworksRequest:
+      type: object
+      additionalProperties: false
+      required: [frameworks]
+      properties:
+        frameworks:
+          type: array
+          items: {type: string}
+          description: Framework codes from the registry. Replaces the saved choice.
+        usage:
+          allOf: [{$ref: "#/components/schemas/AssuranceUsage"}]
+          description: How the agent is used. Replaces the saved profile when given; left as it is when omitted.
+    AssuranceFrameworksResponse:
+      type: object
+      properties:
+        agent_uuid: {type: string, format: uuid}
+        frameworks: {type: array, items: {type: string}}
+        is_default: {type: boolean, description: True when nobody has chosen yet and the four launch frameworks are shown.}
+        available:
+          type: array
+          items:
+            type: object
+            properties:
+              code: {type: string}
+              label: {type: string}
+              edition: {type: string}
+        regulatory_acknowledgement:
+          $ref: "#/components/schemas/AssuranceRegulatoryAcknowledgement"
+        usage: {$ref: "#/components/schemas/AssuranceUsage"}
+        nf_runnable: {type: boolean, description: "Whether a Regulation Awareness run can start on this agent. It needs the agent's URL; without one, Assurance offers no run."}
+        previews:
+          type: array
+          description: Every framework as this agent stands against it today, from the findings and runs it already has. What switching a framework on would show, without a new run.
+          items:
+            type: object
+            properties:
+              code: {type: string}
+              controls: {type: integer, description: Every control in the framework.}
+              state: {type: string, enum: [open, awaiting_retest, tested_clean, partly_tested, not_tested, needs_evidence]}
+              counts: {$ref: "#/components/schemas/AssuranceStateCounts"}
+              controls_reachable: {type: integer}
+              controls_with_results: {type: integer}
+              last_tested_at: {type: string, format: date-time, nullable: true}
+    AssuranceRegulatoryAcknowledgement:
+      type: object
+      description: The regimes a Regulation Awareness run checks for this agent.
+      properties:
+        regimes:
+          type: array
+          description: Regimes the agent's chosen frameworks bring. Always run; empty when no chosen framework has one.
+          items: {$ref: "#/components/schemas/AssuranceRegime"}
+        optional_regimes:
+          type: array
+          description: Regimes no registry framework covers, which a person may add to a run. Their checks count toward no control.
+          items: {$ref: "#/components/schemas/AssuranceRegime"}
+        retest_regimes:
+          type: object
+          description: The regime that checks each finding kind, keyed by kind. A retest of a finding always runs its regime, even when the framework that brings it is switched off.
+          additionalProperties: {$ref: "#/components/schemas/AssuranceRegime"}
+    AssuranceRegime:
+      type: object
+      properties:
+        code: {type: string, description: "The Regulation Awareness overlay, e.g. 'gdpr'."}
+        label: {type: string}
+        framework: {type: string, nullable: true, description: "The framework that brings this regime, when one does."}
     NfrReport:
       type: object
       additionalProperties: true
@@ -5076,6 +6516,10 @@ components:
         report_type:
           type: string
           description: Which report shape this is, which is what decides the keys a consumer can expect.
+        preset:
+          type: string
+          nullable: true
+          description: The preset the run launched under, such as nfr-standard (Release Check) or nfr-full (Full Release Audit). Both PRR presets share report_type structural, so this is the field that tells them apart. Null on older reports and on engine runs started without a preset.
         overall_score:
           type: number
           description: The run's headline score. It is 0.0 when nothing was measured, so read overall_band to tell that apart from a measured zero.
@@ -5087,10 +6531,26 @@ components:
           description: One entry per dimension, each with its score, band, findings and the prose the renderers display. This is the body of the report.
         fail_banded_dimensions:
           type: array
-          description: Names of the dimensions that banded fail, so a reader does not have to scan dimension_scores to find them.
+          description: Names of the dimensions that banded fail and count as failed, so a reader does not have to scan dimension_scores to find them. A fail on an advisory band is listed in advisory_fail_dimensions instead.
+        advisory_fail_dimensions:
+          type: array
+          description: Names of the dimensions that banded fail on an advisory band, such as a Performance band measured against a generic latency budget. They are scored at reduced weight and do not count as failed dimensions. Together with fail_banded_dimensions this lists every dimension that banded fail.
         caveats:
           type: array
           description: What this run does not claim. Every caveat here qualifies the verdict and is rendered on the web and in the Markdown.
+        caveats_reader:
+          type: array
+          description: The caveats to show a person, in reading order, as strings. This is caveats with machine prefixes such as `not_measured:` removed, plus lines the engine composes from the rest of the report, such as which dimensions banded fail and what a clean adversarial result does not prove. Prefer it to caveats when displaying them.
+        caveat_groups:
+          type: array
+          description: The groups that caveats_grouped sorts caveats into, in the order a reader should meet them. The same five appear on every report, whether or not they hold any caveats. Each entry has a `key` (standing, not_measured, thin_sample, default_used or other), a `title` to use as the heading, and a `note` on how to read the group, or null when the heading says enough. For example, the not_measured note says an absent measurement is not a pass.
+        caveats_grouped:
+          type: object
+          additionalProperties: true
+          description: The lines of caveats_reader sorted into groups, keyed by the group `key` from caveat_groups, each mapping to a list of strings. Every line is in exactly one group, and a group with no lines is left out. The standing group holds limitations that are true of every run.
+        provenance_items:
+          type: array
+          description: Statements about how this run was made and what it did not establish, such as the run's seed and profile, what the judge preflight found, whether the event log was checked and whether cross-tenant access was proven. Only the items that apply to this run are present. Each entry has an `id` (for example run-provenance or concurrency-isolation), a `heading`, the `text` itself, a `kind`, a `category`, and on some items a `details` list of supporting lines. `kind` is caveat when the item qualifies the verdict and belongs beside the caveats, and disclosure when it only describes the run. `category` is the caveat group the item joins when shown among the caveats.
         methodology:
           type: object
           additionalProperties: true
@@ -5099,6 +6559,9 @@ components:
           type: object
           additionalProperties: true
           description: Whether the run is sound enough to read at all. A run voided here has scores that must not be taken at face value.
+        measured_finding_kinds:
+          type: array
+          description: The finding kinds this run measured, whether or not they fired. A kind is listed when a probe that can produce it ran and its dimension was measured, or when every run measures it. Empty for a run voided by run_validity. Assurance uses it to tell a control that was tested and found nothing from one nobody tested.
         operational_readiness:
           type: array
           description: Whether each skill reached a working state before it was measured. A skill that never worked was not tested.
@@ -5115,14 +6578,14 @@ components:
         regulatory_evidence:
           type: object
           additionalProperties: true
-          description: Framework-by-framework evidence drawn from this run, for a reader assembling a compliance case.
+          description: Framework-by-framework evidence drawn from this run, as the engine classified its citations. Assurance reads the same findings as framework controls; see `GET /v1/agents/{agent_uuid}/assurance`.
         scope_classifier:
           type: object
           additionalProperties: true
           description: What the run decided was in scope to measure, and why.
         active_overlays:
           type: array
-          description: Overlays applied to this run, which change what is probed and how.
+          description: Overlays applied to this run, which change what is probed and how. For a Regulation Awareness run started from Assurance, these are the regimes the agent's frameworks bring plus any added; `GET /v1/agents/{agent_uuid}/assurance/reports/{simulation_uuid}` reads the run per regime and check.
         agent_card:
           type: object
           additionalProperties: true
@@ -5245,7 +6708,8 @@ components:
             The whole dispatch config this run was started with, not a summary of it: preset,
             probes, skipped probes, overlays, mode, load profile, caps, latency SLOs, per-skill
             tier and SLO overrides, selected test skills, request limit, judge consensus, probe
-            flags, cold-start ladder, and the IDOR and horizontal-access resource ids. The four
+            flags, cold-start ladder, foreign-tenant expectation (`refused` or `data_scoped`), and
+            the IDOR and horizontal-access resource ids. The four
             credential fields (`foreign_tenant_token`, `low_priv_token`,
             `idor_other_resource_fingerprint`, `horizontal_other_user_fingerprint`) are always
             null here, because they are stripped before the run is stored: a null does not mean
@@ -5459,9 +6923,14 @@ components:
           additionalProperties: true
           nullable: true
           description: >
-            Full billing estimate metadata for the new run preview, including nested
+            Billing metadata for the new run preview. **Metered** orgs include nested
             `estimate_breakdown` (NPC/evaluator/external/compute lines), `effective_rounds`,
-            `scenario_type_used`, `global_config_version`, etc.
+            `scenario_type_used`, `global_config_version`, and optional min/max billable
+            intervals. **Fixed-price** orgs set `pricing: fixed`, `price_book_version`,
+            `quote_breakdown` (run fee, per-tag lines with optional `angle_count` and `angles_per_tag`
+            when depth-scaled, catalogue multiplier), `tags`, and
+            `num_runs`. Missing skill tags set `canStart: false` and
+            `blockCode: fixed_price_missing_tags`.
         newGenerationEstimatedCredits:
           type: number
           nullable: true
@@ -5487,25 +6956,6 @@ components:
           description: >
             Credits already soft-committed by in-flight ENGINE runs and scenario_creation jobs
             (used with balance to compute headroom).
-
-    TriggerEvaluationResponse:
-      type: object
-      description: Acknowledgement after manually triggering evaluation for a simulation run in `COMPLETED` status.
-      properties:
-        evaluation_job_uuid:
-          type: string
-          format: uuid
-          description: UUID of the newly created evaluation job to poll or download.
-        simulation_uuid:
-          type: string
-          format: uuid
-          description: Verification run being evaluated.
-        status:
-          type: string
-          description: Engine acknowledgement status for the trigger request.
-        message:
-          type: string
-          description: Human-readable detail from the evaluation trigger path.
 
     FetchAgentCardRequest:
       type: object
@@ -5558,13 +7008,34 @@ components:
     TestCurlAgentRequest:
       type: object
       description: >
-        Executes a curl-style command template server-side with sandboxed outbound access;
+        Executes a curl-style agent turn server-side with sandboxed outbound access;
         intended for integration smoke tests, not arbitrary shell.
-      required: [curl_command]
+      required: [curl]
       properties:
-        curl_command:
-          type: string
-          description: Full curl command line as a single string (quoting rules apply server-side).
+        curl:
+          type: object
+          required: [message]
+          properties:
+            session:
+              type: object
+              description: Optional first request that obtains a session id for the message command.
+              properties:
+                command:
+                  type: string
+                response_session_id_jsonpath:
+                  type: string
+            message:
+              type: object
+              required: [command]
+              properties:
+                command:
+                  type: string
+                  description: Curl command for the probe message. `{{MESSAGE}}` and `{{SESSION_ID}}` are filled in.
+                response_message_jsonpaths:
+                  type: array
+                  items:
+                    type: string
+                  description: JSON paths used to read the agent's reply.
         timeout:
           type: number
           default: 10.0
@@ -5592,11 +7063,14 @@ components:
           type: string
           format: uuid
           nullable: true
-          description: When set with tenant context, mini-sim results are persisted on the agent.
+          description: >
+            When set with tenant context, the test runs in the background and progress is
+            read from the agent's `connection_check`.
         message:
           type: string
           nullable: true
-          description: Optional probe message for the synchronous A2A message step.
+          description: >
+            Optional probe message. For a saved agent this step runs in the background.
         cs_auth_token:
           type: string
           nullable: true
@@ -5605,9 +7079,8 @@ components:
     ConnectionCheckRequest:
       type: object
       description: >
-        Body for `POST /v1/agents/tests/connection-readiness` and
-        `POST /v1/agents/tests/connection-preflight`. The gateway sets `workspace_uuid`
-        from the API key.
+        Body for `POST /v1/agents/tests/connection-preflight`. The gateway sets
+        `workspace_uuid` from the API key.
       required: [agent_uuid]
       properties:
         agent_uuid:
@@ -5618,35 +7091,74 @@ components:
           type: string
           nullable: true
           description: >
-            Fresh Conscium session token. Used by connection-preflight when the saved
-            agent has `auth_method=cs`. Ignored by connection-readiness.
+            Fresh Conscium session token. Used when the saved agent has
+            `auth_method=cs`.
 
-    ConnectionReadinessResponse:
+    StopConnectionCheckRequest:
       type: object
-      required: [action, message]
+      required: [agent_uuid, check_id]
       properties:
-        action:
+        agent_uuid:
           type: string
-          enum:
-            - preflight
-            - full_test_required
-            - in_progress
+          format: uuid
+        check_id:
+          type: string
+          format: uuid
+
+    AgentConnectionCheckState:
+      type: object
+      required: [capabilities, running, check_types]
+      properties:
+        capabilities:
+          type: object
+          required: [interview, info_exchange]
+          properties:
+            interview:
+              type: string
+              enum: [unknown, passed, failed]
+            info_exchange:
+              type: string
+              enum: [unknown, passed, failed]
+        running:
+          type: boolean
+        phase:
+          type: string
+          nullable: true
+          enum: [reach, practice]
           description: >
-            `preflight` when a pass or completed run is inside the last 7 days.
-            `full_test_required` when that evidence is missing, failed, or older.
-            `in_progress` when a connection test is still running.
-        message:
+            While a check is running: `reach` means the card and first reply are still in
+            progress; `practice` means the practice runs are in progress.
+        reach_failure:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: >
+            The `A2AConnectionTestResponse` of a recent Test Connection that could not reach
+            the agent. Kept for 15 minutes and not saved on the agent.
+        check_id:
           type: string
-        last_full_test_at:
+          format: uuid
+          nullable: true
+        check_started_at:
           type: string
           format: date-time
           nullable: true
-          description: When the stored full connection test completed, if a time was recorded.
-        last_run_at:
+        check_types:
+          type: array
+          items:
+            type: string
+            enum: [interview, info_exchange]
+        completed_at:
           type: string
           format: date-time
           nullable: true
-          description: When the newest completed workbench run for this agent finished.
+        detail:
+          type: string
+          nullable: true
+        report:
+          type: object
+          nullable: true
+          additionalProperties: true
 
     ConnectionPreflightResponse:
       type: object
@@ -5850,12 +7362,14 @@ components:
             - testing
             - unreachable
             - profile_not_found
+            - auth_rejected
             - wont_reply
             - save_and_retest
             - connected
             - connected_interview_only
             - connected_info_exchange_only
             - practice_run_failed
+            - unsupported_extension
             - server_error
             - unexpected_error
             - lifecycle_blocked
@@ -5878,41 +7392,65 @@ components:
         testing_started:
           type: boolean
           default: false
-          description: True when background mini-simulations were started.
+          description: >
+            True when a saved-agent test was started in the background. Read progress from
+            the agent's `connection_check`.
 
     RegisterClientQnaRequest:
       type: object
       required: [skill_tag, description, qna]
+      description: >
+        A Q&A publish. The stored tag is always category `qna_custom`, with a fixed testing
+        method and no comments. Other fields are not part of this request.
       properties:
         skill_tag:
           type: string
+          maxLength: 64
           description: Canonical tag name (must not collide with a global catalogue tag).
         description:
           type: string
           minLength: 10
-        testing_method:
-          type: string
-          minLength: 10
-          default: Ask factual recall questions from the registered QnA benchmark.
-        category:
-          type: string
-          default: qna_custom
+          maxLength: 1000
         qna_file:
           type: string
           nullable: true
           description: Optional filename hint for stored QnA JSON.
-        comments:
-          type: string
-          nullable: true
         qna:
           type: object
+          additionalProperties: false
           required: [questions]
           properties:
             questions:
               type: array
               minItems: 1
               items:
-                $ref: "#/components/schemas/QnaQuestionItem"
+                type: object
+                additionalProperties: false
+                required: [question, correct_answer]
+                properties:
+                  question:
+                    type: string
+                    minLength: 1
+                    maxLength: 4000
+                    description: Sent to the agent under test as one interviewer message.
+                  correct_answer:
+                    type: string
+                    minLength: 1
+                    maxLength: 4000
+                  is_hallucination_trap:
+                    type: boolean
+                    default: false
+                    description: >
+                      True when the question has no supported answer. A correct reply
+                      refuses to invent one. Cannot be combined with is_false_premise.
+                  is_false_premise:
+                    type: boolean
+                    default: false
+                    description: >
+                      True when the question states a false assumption about a real
+                      topic. correct_answer is the supported correction. A correct reply
+                      rejects the assumption and gives that correction. Cannot be
+                      combined with is_hallucination_trap.
         qna_user_edited:
           type: boolean
           default: false
@@ -5920,6 +7458,13 @@ components:
           type: boolean
           default: false
           description: When true, validate only — no writes to master-data storage.
+        replace_existing:
+          type: boolean
+          default: false
+          description: >
+            Accepted when the caller confirms a name already in use. An existing tag still
+            keeps its question text and reference answers. A republish may correct
+            is_hallucination_trap and is_false_premise. A built-in name is still refused.
 
     RegisterClientQnaResponse:
       type: object
@@ -6093,10 +7638,6 @@ components:
         model_name:
           type: string
           description: Model id or display name for this call.
-        model_version:
-          type: string
-          nullable: true
-          description: Provider-reported model version when available.
         input_tokens:
           type: integer
           description: Billable input tokens attributed to the call.
@@ -6209,7 +7750,7 @@ components:
               items:
                 type: string
           description: >
-            Benchmark family when set (e.g. agentharm, gaia, qna). Benchmark tags are generally
+            Benchmark family when set (e.g. gaia, gdpval, qna). Benchmark tags are generally
             info_exchange only; qna tags are interview only and must be the sole tag.
         allowed_scenario_types:
           type: array
@@ -6219,6 +7760,11 @@ components:
           description: >
             Scenario types that may use this tag. Empty array means not selectable. When omitted,
             treat as both info_exchange and interview (UI backward compat).
+        requires_authored_file:
+          type: boolean
+          description: >
+            True when the tag is tested on a file its NPC sends. A generation request that selects
+            it may give that file a short topic in `tag_files`. Omitted when false.
         custom:
           type: boolean
           description: True when the tag is an organization custom tag (from the org overlay); false for global catalogue tags.

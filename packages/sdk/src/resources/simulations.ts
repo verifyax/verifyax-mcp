@@ -2,18 +2,15 @@ import type { VerifyaxClient } from '../client.js';
 import { JobFailedError, VerifyaxError } from '../errors.js';
 import { type PollOptions, pollUntilTerminal } from '../polling.js';
 import type {
-  BatchSimulationScoresEnvelope,
   CreditPreview,
   CreditPreviewRequest,
   Evaluation,
-  EvaluationScores,
   ListRunsParams,
   RunOutput,
   SimulateRequest,
   SimulateResponse,
   SimulationEvaluationEnvelope,
   SimulationRun,
-  SimulationScoreEnvelope,
   TriggerEvaluationResponse,
 } from '../types.js';
 
@@ -90,40 +87,12 @@ export class SimulationsResource {
     );
   }
 
-  /** Just the scores ({ overall_score, per_tag_scores, ... }) for a run. */
-  async getEvaluationScores(simulationUuid: string): Promise<EvaluationScores> {
-    const envelope = await this.client.request<SimulationScoreEnvelope>(
-      'GET',
-      `/simulations/${simulationUuid}/evaluation/scores`
-    );
-    if (envelope.success && envelope.data !== undefined) {
-      return envelope.data;
-    }
-    throw new VerifyaxError(
-      envelope.success
-        ? `Evaluation scores for run ${simulationUuid} did not include a payload`
-        : `Evaluation scores for run ${simulationUuid} are not available yet`,
-      { responseBody: envelope }
-    );
-  }
-
-  /** Batch scores for multiple runs by uuid. */
-  async getScores(simulationUuids: string[]): Promise<Record<string, EvaluationScores>> {
-    const envelope = await this.client.request<BatchSimulationScoresEnvelope>(
-      'GET',
-      '/simulations/scores',
-      { query: { ids: simulationUuids.join(',') } }
-    );
-    if (envelope.success && envelope.data?.scores !== undefined) {
-      return envelope.data.scores as Record<string, EvaluationScores>;
-    }
-    throw new VerifyaxError(
-      envelope.success
-        ? 'Batch simulation scores response did not include a scores map'
-        : 'Batch simulation scores are not available',
-      { responseBody: envelope }
-    );
-  }
+  // The `/simulations/{id}/evaluation/scores` and batch `/simulations/scores`
+  // shortcut endpoints were removed from the canonical spec (they declared a
+  // `{ success, data }` envelope the live API never returned — see upstream
+  // issue #3095). Scores are available via getEvaluationReport()/getEvaluation()
+  // on the evaluation payload, so the standalone getEvaluationScores()/getScores()
+  // helpers were dropped.
 
   /** Parsed JSON run output (ScenarioOutput / response.json) for a completed run. */
   async getOutput(simulationUuid: string): Promise<RunOutput> {
