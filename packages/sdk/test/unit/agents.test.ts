@@ -186,7 +186,9 @@ describe('agents', () => {
       probe: 'api-agent-test',
     });
     expect(
-      await client.agents.testApiAgentCurl({ curl_command: "curl 'https://a.example'" })
+      await client.agents.testApiAgentCurl({
+        curl: { message: { command: "curl 'https://a.example'" } },
+      })
     ).toMatchObject({ probe: 'api-agent-test-curl' });
     expect(
       await client.agents.testApiAgentDirectline({ secret: 'dl-secret', region: 'global' })

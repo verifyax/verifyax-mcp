@@ -9,7 +9,8 @@ packages are versioned in lockstep for v1.x. Format follows
 
 Resynced the SDK's OpenAPI mirror to the canonical gateway spec (now 90 operations). The spec
 dropped the score-shortcut endpoints that upstream issue #3095 flagged as wrongly enveloped, so the
-SDK helpers built on them are removed.
+SDK helpers built on them are removed. A follow-up pass then reconciled four SDK-vs-spec drifts
+exposed by the sync, each verified against the live API first.
 
 ### Breaking
 
@@ -19,16 +20,27 @@ SDK helpers built on them are removed.
   were removed from the canonical spec — they declared a `{ success, data }` envelope the live API
   never returned (upstream #3095). Scores remain available via `getEvaluationReport()` /
   `getEvaluation()` on the evaluation payload. No MCP tool used the removed helpers.
+- **Removed `simulations.triggerEvaluation()`** and the `TriggerEvaluationResponse` type from
+  `@verifyax/sdk`. `POST /engine/evaluate/trigger` no longer exists in the live API (confirmed
+  2026-12-11). Evaluation is queued automatically via `evaluate_on_complete` on the run, so the run
+  carries `evaluation_job_uuid`; the dead trigger fallback in `evaluate_agent` is gone (the existing
+  guard still returns actionable guidance if a run ever completes without an evaluation job).
+- **Reshaped `agents.testApiAgentCurl()`'s request body** to the spec's nested shape —
+  `{ curl: { message: { command, response_message_jsonpaths? }, session? }, timeout? }` — replacing
+  the flat `{ curl_command }`. The previous flat body did not match the gateway's `TestCurlAgentRequest`.
+- **`register_agent`: renamed the `include_full_context` parameter to `include_full_scenario` and
+  removed `max_requests_per_minute`** (SDK `AgentParameters` likewise; `IncludeFullContext` →
+  `IncludeFullScenario`). The gateway's agent-parameters are `include_full_scenario` /
+  `include_message_history`; `max_requests_per_minute` is no longer an accepted knob.
 
 ### Changed
 
 - Synced `packages/sdk/openapi/verifyax.yaml` to the live canonical spec (73 → 90 operations) and
   regenerated `types.gen.ts` + provenance. Refreshed the `docs/verifyax-api.md` reference mirror to
   the canonical SKILL.md (adds the Favorites/baselines section; drops the manual-trigger section).
-- `TriggerEvaluationResponse` is now typed locally in the SDK rather than from the generated schema:
-  the canonical spec no longer documents `POST /engine/evaluate/trigger`, but the engine still
-  exposes it and `evaluate_agent` depends on it. Pending reconfirmation of the live endpoint, to be
-  either re-documented upstream or migrated.
+- `generate_scenario` no longer sends the `definition_format` field. Generation now defaults to the
+  new engine's `simulation_input` format (verifyax/verification#5501, closed 2026-10-15), and the
+  gateway strips undocumented generate fields anyway.
 
 ## [0.5.0] - 2026-11-16
 

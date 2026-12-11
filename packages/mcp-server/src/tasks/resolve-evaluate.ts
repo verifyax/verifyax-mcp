@@ -7,19 +7,15 @@ const TERMINAL_RUN_STATUSES = new Set(['COMPLETED', 'FAILED', 'CANCELLED']);
 const TERMINAL_JOB_STATUSES = new Set(['COMPLETED', 'FAILED', 'CANCELLED']);
 
 export async function refreshEvaluateAgentWork(
-  work: EvaluateAgentWork,
-  isTaskActive: () => Promise<boolean>
+  work: EvaluateAgentWork
 ): Promise<TaskRefreshOutcome> {
   if (work.phase === 'run') {
-    return refreshRunPhase(work, isTaskActive);
+    return refreshRunPhase(work);
   }
   return refreshEvalPhase(work);
 }
 
-async function refreshRunPhase(
-  work: EvaluateAgentWork,
-  isTaskActive: () => Promise<boolean>
-): Promise<TaskRefreshOutcome> {
+async function refreshRunPhase(work: EvaluateAgentWork): Promise<TaskRefreshOutcome> {
   const run = await work.ctx.client.simulations.get(work.simulationUuid);
   const status = run.status;
 
@@ -45,38 +41,10 @@ async function refreshRunPhase(
     };
   }
 
-  let evalJobUuid =
+  // Evaluation is queued automatically (evaluate_on_complete), so the run carries the job id;
+  // there is no manual trigger endpoint anymore.
+  const evalJobUuid =
     work.evalJobUuid ?? run.evaluation_job_uuid ?? run.evaluation_jobs?.at(-1)?.uuid;
-  if (!evalJobUuid) {
-    if (!(await isTaskActive())) {
-      return {
-        status: 'working',
-        statusMessage: 'Task cancelled',
-      };
-    }
-    try {
-      const triggered = await work.ctx.client.simulations.triggerEvaluation(work.simulationUuid);
-      evalJobUuid = triggered.evaluation_job_uuid ?? triggered.job_uuid;
-    } catch (error) {
-      work.ctx.logger.error('evaluate_agent could not start evaluation', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return {
-        status: 'completed',
-        statusMessage: 'Evaluation could not be started',
-        result: toolResult(
-          translateError(
-            new VerifyaxError(
-              `The run ${work.simulationUuid} completed (${status}) but no evaluation could be ` +
-                'started for it. Confirm the scenario defines evaluation ground truth, then retry, ' +
-                'or inspect the run with get_run_details.'
-            )
-          ),
-          true
-        ),
-      };
-    }
-  }
 
   if (!evalJobUuid) {
     return {

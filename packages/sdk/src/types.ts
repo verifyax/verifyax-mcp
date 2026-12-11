@@ -30,7 +30,7 @@ export type RunStatus = 'CREATED' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED' | 'CA
 export type AgentType = 'A2A' | 'API' | 'DIRECTLINE' | 'EXTENSION' | 'MCP';
 export type ScenarioType = 'info_exchange' | 'interview';
 export type AuthMethod = 'no-auth' | 'bearer' | 'cs' | 'http-basic';
-export type IncludeFullContext = 'always' | 'never' | 'first_only';
+export type IncludeFullScenario = 'always' | 'never' | 'first_only';
 export type DirectLineRegion =
   'global' | 'europe' | 'india' | 'unitedstates' | 'asia' | 'australia' | 'northamerica';
 
@@ -74,9 +74,8 @@ export interface AgentParameters {
   directline?: DirectLineParameters;
   /** MCP only — remote MCP server URL + credentials. */
   mcp?: McpParameters;
-  include_full_context?: IncludeFullContext;
+  include_full_scenario?: IncludeFullScenario;
   include_message_history?: boolean;
-  max_requests_per_minute?: number;
   timeout?: number;
   /** A2A output modes the agent should produce. */
   default_output_modes?: string[];
@@ -129,8 +128,18 @@ export interface ApiAgentTestRequest {
   timeout?: number;
 }
 
+/** Nested `curl` turn body per the spec's `TestCurlAgentRequest` (requires `curl.message.command`). */
 export interface ApiAgentCurlTestRequest {
-  curl_command: string;
+  curl: {
+    message: {
+      /** The curl command line to execute server-side (sandboxed). */
+      command: string;
+      /** Optional JSONPaths selecting the agent's reply text from the response. */
+      response_message_jsonpaths?: string[];
+    };
+    /** Optional session continuity hints. */
+    session?: Record<string, unknown>;
+  };
   timeout?: number;
 }
 
@@ -186,11 +195,9 @@ export interface GenerateScenarioRequest {
   include_tags?: string[];
   total_tags?: number;
   max_tags_per_npc?: number;
-  /**
-   * Document format creation writes. Absent from the published OpenAPI schema; the gateway
-   * still forwards it. `simulation_input` is the new engine's own format.
-   */
-  definition_format?: 'scenario_input' | 'simulation_input';
+  // Note: `definition_format` is no longer sent. Generation now defaults to the new engine's
+  // `simulation_input` format (verifyax/verification#5501, closed 2026-10-15), and the gateway
+  // strips undocumented generate fields anyway.
   // Note: run-time timeout moved to SimulateRequest.timeout_minutes (not accepted here).
 }
 
@@ -345,30 +352,9 @@ export interface ListRunsParams extends ListParams {
   search?: string;
 }
 
-/**
- * Response from triggering an evaluation (`POST /engine/evaluate/trigger`).
- *
- * Typed locally rather than from the generated schema: the canonical spec no
- * longer documents this endpoint (it was dropped when the score shortcuts were
- * removed), but the engine still exposes it and `evaluate_agent` depends on it.
- * Shape mirrors the last published `TriggerEvaluationResponse` schema, plus
- * `job_uuid`, which some engine paths return as a fallback for
- * `evaluation_job_uuid`. All fields optional (the spec schema marked none
- * required). TODO: once the live endpoint's status is reconfirmed, either
- * re-document it in the canonical spec (and regenerate) or migrate the flow.
- */
-export interface TriggerEvaluationResponse {
-  /** UUID of the newly created evaluation job to poll or download. */
-  evaluation_job_uuid?: string;
-  /** Verification run being evaluated. */
-  simulation_uuid?: string;
-  /** Engine acknowledgement status for the trigger request. */
-  status?: string;
-  /** Human-readable detail from the evaluation trigger path. */
-  message?: string;
-  /** Fallback for `evaluation_job_uuid` on some engine paths; not in any spec schema. */
-  job_uuid?: string;
-}
+// Note: `POST /engine/evaluate/trigger` (and its `triggerEvaluation()` helper) were removed —
+// the endpoint no longer exists in the live API (confirmed 2026-12-11), and evaluation is queued
+// automatically via `evaluate_on_complete` on the run, so the run carries `evaluation_job_uuid`.
 
 /** A completed evaluation job (scores, verdicts, and progress metadata). */
 export type Evaluation = Schemas['GetEvaluationResponse'];

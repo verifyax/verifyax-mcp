@@ -52,7 +52,9 @@ describe('generate_scenario', () => {
     expect(payload.reason).toContain('skill tags registry');
   });
 
-  it('asks generation to write a new-engine simulation_input document', async () => {
+  it('does not send the stripped definition_format knob', async () => {
+    // Generation now defaults to the new-engine simulation_input format
+    // (verifyax/verification#5501), and the gateway strips undocumented generate fields.
     const { ctx, calls } = stubContext([
       {
         method: 'POST',
@@ -66,7 +68,7 @@ describe('generate_scenario', () => {
       scenario_type: 'info_exchange',
       tags: ['empathy', 'active_listening'],
     });
-    expect(calls[0]?.body).toMatchObject({ definition_format: 'simulation_input' });
+    expect(calls[0]?.body).not.toHaveProperty('definition_format');
   });
 
   it('does not send description in the generate request body', async () => {

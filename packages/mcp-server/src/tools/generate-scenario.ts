@@ -21,12 +21,6 @@ const DESCRIPTION =
   'new scenario’s uuid, or batch uuids when batching, or a structured error if generation fails ' +
   'for other reasons after the job starts.';
 
-/**
- * New-engine document format. Sent on every generate until the API defaults to it
- * (verifyax/verification#5501). An omitted field still writes a Playground scenario_input.
- */
-const DEFINITION_FORMAT = 'simulation_input' as const;
-
 // Generation can take a couple of minutes; allow generous headroom.
 const BASE_GENERATION_POLL_MS = 300_000;
 const PER_SCENARIO_POLL_MS = 60_000;
@@ -83,7 +77,6 @@ function buildGenerateRequest(args: Input): GenerateScenarioRequest {
   return {
     name: args.name,
     scenario_type: args.scenario_type,
-    definition_format: DEFINITION_FORMAT,
     ...(args.tags !== undefined ? { tags: args.tags } : {}),
     ...(args.context_prompt !== undefined ? { context_prompt: args.context_prompt } : {}),
     ...(args.num_scenarios !== undefined ? { num_scenarios: args.num_scenarios } : {}),

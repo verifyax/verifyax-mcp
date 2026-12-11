@@ -571,12 +571,8 @@ describe('MCP tasks', () => {
     expect(task?.statusMessage).toBe('Client cancelled');
   });
 
-  it('serializes concurrent getTask refreshes so triggerEvaluation runs once', async () => {
+  it('serializes concurrent getTask refreshes so the run is fetched once', async () => {
     const store = new VerifyaxTaskStore();
-    const triggerEvaluation = vi.fn(async () => ({
-      evaluation_job_uuid: 'eval-once',
-      job_uuid: 'eval-once',
-    }));
     let releaseRunGet!: () => void;
     const blockedRunGet = new Promise<void>((resolve) => {
       releaseRunGet = resolve;
@@ -595,10 +591,17 @@ describe('MCP tasks', () => {
           if (runGets === 1) {
             await blockedRunGet;
           }
-          return new Response(JSON.stringify({ uuid: 'run-race', status: 'COMPLETED' }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          });
+          return new Response(
+            JSON.stringify({
+              uuid: 'run-race',
+              status: 'COMPLETED',
+              evaluation_job_uuid: 'eval-once',
+            }),
+            {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            }
+          );
         }
         if (method === 'GET' && url.includes('/jobs/eval-once')) {
           return new Response(JSON.stringify({ uuid: 'eval-once', current_status: 'COMPLETED' }), {
@@ -627,7 +630,6 @@ describe('MCP tasks', () => {
         return new Response(JSON.stringify({ message: 'unexpected' }), { status: 599 });
       },
     });
-    client.simulations.triggerEvaluation = triggerEvaluation;
     const ctx: ToolContext = { client, logger: createLogger({ level: 'silent' }) };
 
     const started = await startEvaluateAgent(ctx, {
@@ -654,7 +656,8 @@ describe('MCP tasks', () => {
     releaseRunGet();
     await Promise.all([first, second]);
 
-    expect(triggerEvaluation).toHaveBeenCalledTimes(1);
-    expect(triggerEvaluation).toHaveBeenCalledWith('run-race');
+    // runExclusive serializes the concurrent refreshes: the blocked first refresh holds the
+    // lock, so the second getTask does not kick off a second run fetch.
+    expect(runGets).toBe(1);
   });
 });

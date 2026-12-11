@@ -51,7 +51,7 @@ export class VerifyaxTaskStore implements TaskStore {
         return;
       }
 
-      const outcome = await this.refreshWork(taskId, taskWork, sessionId);
+      const outcome = await this.refreshWork(taskId, taskWork);
       await this.applyOutcomeIfActive(taskId, outcome, sessionId);
     });
 
@@ -115,19 +115,13 @@ export class VerifyaxTaskStore implements TaskStore {
 
   private async refreshWork(
     taskId: string,
-    taskWork: VerifyaxTaskWork,
-    sessionId?: string
+    taskWork: VerifyaxTaskWork
   ): Promise<TaskRefreshOutcome> {
-    const isTaskActive = async (): Promise<boolean> => {
-      const task = await this.inner.getTask(taskId, sessionId);
-      return task !== null && !isTerminal(task.status);
-    };
-
     switch (taskWork.kind) {
       case 'generate_scenario':
         return refreshGenerateScenarioWork(taskWork);
       case 'evaluate_agent':
-        return refreshEvaluateAgentWork(taskWork, isTaskActive);
+        return refreshEvaluateAgentWork(taskWork);
       default:
         return assertNeverTaskKind(taskWork);
     }

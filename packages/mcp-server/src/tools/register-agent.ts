@@ -73,9 +73,8 @@ const inputObject = z.object({
     .describe('Sensitive — see the note in the tool description.'),
   directline: directlineInputSchema.optional(),
   mcp: mcpInputSchema.optional(),
-  include_full_context: z.enum(['always', 'never', 'first_only']).optional(),
+  include_full_scenario: z.enum(['always', 'never', 'first_only']).optional(),
   include_message_history: z.boolean().optional(),
-  max_requests_per_minute: z.number().int().positive().optional(),
   timeout: z.number().int().min(500).optional().describe('Request timeout in milliseconds.'),
   default_output_modes: z.array(z.string()).optional(),
   agent_card_url: z.string().url().optional(),
@@ -135,13 +134,10 @@ function buildFlatAgentParameters(args: Input): AgentParameters {
   if (args.token !== undefined) params.token = args.token;
   if (args.basic_username !== undefined) params.basic_username = args.basic_username;
   if (args.basic_password !== undefined) params.basic_password = args.basic_password;
-  if (args.include_full_context !== undefined)
-    params.include_full_context = args.include_full_context;
+  if (args.include_full_scenario !== undefined)
+    params.include_full_scenario = args.include_full_scenario;
   if (args.include_message_history !== undefined) {
     params.include_message_history = args.include_message_history;
-  }
-  if (args.max_requests_per_minute !== undefined) {
-    params.max_requests_per_minute = args.max_requests_per_minute;
   }
   if (args.timeout !== undefined) params.timeout = args.timeout;
   if (args.default_output_modes !== undefined)
