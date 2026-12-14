@@ -571,13 +571,78 @@ describe('MCP tasks', () => {
       expect(jobGets).toBe(1);
     });
 
-    await store.updateTaskStatus(taskId, 'cancelled', 'Client cancelled');
+    const cancel = store.updateTaskStatus(taskId, 'cancelled', 'Client cancelled');
     releaseJobGet();
     await refresh;
+    await cancel;
 
     const task = await store.getTask(taskId);
     expect(task?.status).toBe('cancelled');
     expect(task?.statusMessage).toBe('Client cancelled');
+  });
+
+  it('does not log a failed audit when cancel loses a race to completion', async () => {
+    const lines: string[] = [];
+    const store = new VerifyaxTaskStore();
+    let releaseJobGet!: () => void;
+    const blockedJobGet = new Promise<void>((resolve) => {
+      releaseJobGet = resolve;
+    });
+    let jobGets = 0;
+
+    const client = new VerifyaxClient({
+      apiKey: 'test',
+      baseUrl: 'https://api.test/api/v1',
+      webBaseUrl: 'https://api.test/web/api/v1',
+      maxRetries: 0,
+      fetch: async (url, init) => {
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (method === 'GET' && url.includes('/jobs/job-audit-race')) {
+          jobGets += 1;
+          if (jobGets === 1) {
+            await blockedJobGet;
+          }
+          return new Response(JSON.stringify({ uuid: 'job-audit-race', current_status: 'COMPLETED' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (method === 'POST' && url.includes('/scenarios/generate')) {
+          return new Response(JSON.stringify({ uuid: 's-audit-race', job_uuid: 'job-audit-race' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ message: 'unexpected' }), { status: 599 });
+      },
+    });
+    const ctx: ToolContext = {
+      client,
+      logger: createLogger({ level: 'info', write: (line) => lines.push(line) }),
+      apiKeyFingerprint: toolCallKeyFingerprint('test'),
+    };
+    ctx.client.jobs.cancel = async () => undefined;
+
+    const { taskId } = await createGenerateTask(store, ctx);
+    const refresh = store.getTask(taskId);
+    await vi.waitFor(() => {
+      expect(jobGets).toBe(1);
+    });
+
+    releaseJobGet();
+    await refresh;
+    await expect(
+      store.updateTaskStatus(taskId, 'cancelled', 'Client cancelled')
+    ).rejects.toThrow(/terminal status/);
+
+    const task = await store.getTask(taskId);
+    expect(task?.status).toBe('completed');
+
+    const audits = lines
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((entry) => entry.msg === 'tool call');
+    expect(audits).toHaveLength(1);
+    expect(audits[0]?.success).toBe(true);
   });
 
   it('serializes concurrent getTask refreshes so the run is fetched once', async () => {
