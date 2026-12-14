@@ -88,8 +88,6 @@ describe('evaluate_agent', () => {
       { method: 'POST', match: 'workspace-credit-preview', body: { newRunEstimatedCredits: 7 } },
       { method: 'POST', match: 'engine/simulate/scenario', body: { simulation_uuid: 'r5' } },
       { method: 'GET', match: '/simulations/r5', body: { uuid: 'r5', status: 'COMPLETED' } },
-      // Trigger yields no job uuid → nothing to poll.
-      { method: 'POST', match: 'engine/evaluate/trigger', body: {} },
     ]);
     const result = await createEvaluateAgentHandler(ctx)({ agent_uuid: 'a1', scenario_uuid: 's1' });
     expect(result.isError).toBe(true);

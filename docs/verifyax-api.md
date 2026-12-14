@@ -141,6 +141,9 @@ POST /v1/scenarios/generate
   "context_prompt": "string",
   "tags": ["tag1", "tag2"],             // tag `name` from GET /api/v1/tags; max 5 info_exchange / 1 interview
                                         // required unless num_scenarios > 1, which uses tag_pool instead
+  "tag_files": { "file_tag_name": "A brief for a marketing campaign" },
+                                        // optional; short topic (max 120 chars) per file-tested tag
+                                        // (requires_authored_file: true) you selected in tags / tag_pool / include_tags
   "num_scenarios": 1,                   // 1-50; >1 enables batch mode (requires batch fields)
   // batch-only fields:
   "tag_pool": ["tag1", ...],            // universe to draw from (each must allow your scenario_type)

@@ -42,6 +42,19 @@ exposed by the sync, each verified against the live API first.
   new engine's `simulation_input` format (verifyax/verification#5501, closed 2026-10-15), and the
   gateway strips undocumented generate fields anyway.
 
+### Added
+
+- **`generate_scenario` → `tag_files`:** optional per-tag topics for file-tested skill tags
+  (`GenerateScenarioRequest.tag_files` in `@verifyax/sdk`, pass-through on the MCP tool).
+- **`list_compatible_tags`:** returns `requires_authored_file` so callers know which tags accept
+  `tag_files` on generate.
+
+### Fixed
+
+- **`register_agent`:** accepts deprecated `include_full_context` as an alias for
+  `include_full_scenario` (errors when both disagree).
+- **`@verifyax/sdk` README:** simulations resource table no longer lists removed score/trigger helpers.
+
 ## [0.5.1] - 2026-12-14
 
 Patch release: every MCP tool call is recorded at info level for usage tracing without logging API

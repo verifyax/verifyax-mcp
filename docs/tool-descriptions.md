@@ -12,7 +12,8 @@ Each entry notes the rationale for non-obvious wording.
 > Lists the full skill-tag catalogue filtered to tags compatible with a given scenario type
 > (info_exchange or interview). Use recommend_scenario_tags or search_scenario_tags for a ranked
 > shortlist when the user gave natural language or the list is too large. Returns each tag’s name,
-> category, and description, and flags QnA tags that must be the only tag.
+> category, description, requires_authored_file (for generate_scenario tag_files), and flags QnA
+> tags that must be the only tag.
 
 **Rationale.** Positions this tool as the exhaustive filter, not the only discovery path. Calling out QnA's sole-tag rule pre-empts a common generation mistake.
 
@@ -62,7 +63,7 @@ with the user before calling. Also carries the `destructiveHint` annotation.
 ## generate_scenario
 
 > Generates a new test scenario of a given type (info_exchange or interview) with optional skill
-> tags and context. Invalid tag names or incompatible tags fail immediately with 400/422 before a
+> tags, optional tag_files topics for file-tested tags, and context. Invalid tag names or incompatible tags fail immediately with 400/422 before a
 > job is queued; use recommend_scenario_tags, search_scenario_tags, or list_compatible_tags to pick
 > valid tag names. Typically takes 30s–2min; task-capable MCP clients receive a pollable task
 > handle immediately, while others block until generation finishes. Set num_scenarios greater than 1

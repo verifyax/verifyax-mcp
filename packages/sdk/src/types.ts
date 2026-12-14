@@ -195,6 +195,8 @@ export interface GenerateScenarioRequest {
   include_tags?: string[];
   total_tags?: number;
   max_tags_per_npc?: number;
+  /** Optional short topic per file-tested tag name (max 120 chars per value). Keys must be selected tags with `requires_authored_file: true`. */
+  tag_files?: Record<string, string>;
   // Note: `definition_format` is no longer sent. Generation now defaults to the new engine's
   // `simulation_input` format (verifyax/verification#5501, closed 2026-10-15), and the gateway
   // strips undocumented generate fields anyway.
@@ -383,6 +385,8 @@ export interface Tag {
   allowed_scenario_types?: ScenarioType[];
   /** True when the tag comes from your org's custom overlay. */
   custom?: boolean;
+  /** True when the tag is tested on a file its NPC sends (`tag_files` on generate). */
+  requires_authored_file?: boolean;
   [key: string]: unknown;
 }
 
