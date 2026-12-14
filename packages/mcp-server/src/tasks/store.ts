@@ -23,6 +23,11 @@ export class VerifyaxTaskStore implements TaskStore {
   private readonly workStoredAtMs = new Map<string, number>();
   /** Tasks whose terminal outcome (completion or client cancel) was already audited. */
   private readonly auditedTaskIds = new Set<string>();
+  /**
+   * Client-requested cancellation while a refresh is in flight. Checked before
+   * applying a freshly fetched outcome so cancel does not lose to late API data.
+   */
+  private readonly cancellationRequested = new Set<string>();
   /** Serializes refresh/cancel per task so concurrent polls cannot race. */
   private readonly taskLocks = new Map<string, Promise<void>>();
 
@@ -98,9 +103,22 @@ export class VerifyaxTaskStore implements TaskStore {
     sessionId?: string
   ): Promise<void> {
     if (status === 'cancelled') {
-      // Claim the audit before any await so an in-flight completion cannot also log.
-      this.auditToolCall(taskId, false);
-      await this.cancelVerifyaxWork(taskId);
+      this.cancellationRequested.add(taskId);
+      try {
+        await this.runExclusive(taskId, async () => {
+          const existing = await this.inner.getTask(taskId, sessionId);
+          if (!existing || isTerminal(existing.status)) {
+            await this.inner.updateTaskStatus(taskId, status, statusMessage, sessionId);
+            return;
+          }
+          await this.cancelVerifyaxWork(taskId);
+          await this.inner.updateTaskStatus(taskId, status, statusMessage, sessionId);
+          this.auditToolCall(taskId, false);
+        });
+      } finally {
+        this.cancellationRequested.delete(taskId);
+      }
+      return;
     }
     await this.inner.updateTaskStatus(taskId, status, statusMessage, sessionId);
   }
@@ -116,6 +134,7 @@ export class VerifyaxTaskStore implements TaskStore {
     this.work.clear();
     this.workStoredAtMs.clear();
     this.auditedTaskIds.clear();
+    this.cancellationRequested.clear();
     this.taskLocks.clear();
     this.inner.cleanup();
   }
@@ -158,6 +177,9 @@ export class VerifyaxTaskStore implements TaskStore {
   ): Promise<void> {
     const existing = await this.inner.getTask(taskId, sessionId);
     if (!existing || isTerminal(existing.status)) {
+      return;
+    }
+    if (this.cancellationRequested.has(taskId)) {
       return;
     }
     await this.applyOutcome(taskId, outcome, sessionId);
