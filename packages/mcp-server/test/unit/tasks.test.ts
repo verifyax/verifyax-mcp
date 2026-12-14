@@ -726,5 +726,61 @@ describe('MCP tasks', () => {
       expect(audits).toHaveLength(1);
       expect(audits[0]?.success).toBe(false);
     });
+
+    it('logs a thrown status fetch as a failed tool call and rethrows', async () => {
+      const lines: string[] = [];
+      const store = new VerifyaxTaskStore();
+      const ctx = sequentialStubContext([
+        () => ({ body: { uuid: 's-throw', job_uuid: 'job-throw' } }),
+        () => ({ status: 500, body: { message: 'upstream down' } }),
+        () => ({ body: { uuid: 'job-throw', current_status: 'PROCESSING' } }),
+      ]);
+      ctx.logger = createLogger({ level: 'info', write: (line) => lines.push(line) });
+
+      const { taskId } = await createGenerateTask(store, ctx);
+      await expect(store.getTask(taskId)).rejects.toThrow();
+
+      const parsed = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(
+        parsed.some((entry) => entry.level === 'error' && entry.msg === 'generate_scenario failed')
+      ).toBe(true);
+      const audits = toolCallEntries(lines);
+      expect(audits).toHaveLength(1);
+      expect(audits[0]?.success).toBe(false);
+      expect(audits[0]?.tool).toBe('generate_scenario');
+      expect(typeof audits[0]?.key_fingerprint).toBe('string');
+      expect(typeof audits[0]?.duration_ms).toBe('number');
+
+      // The task stays non-terminal, so a later poll can still observe progress.
+      const task = await store.getTask(taskId);
+      expect(task?.status).toBe('working');
+      expect(toolCallEntries(lines)).toHaveLength(1);
+    });
+
+    it('logs a client cancellation once', async () => {
+      const lines: string[] = [];
+      const store = new VerifyaxTaskStore();
+      const ctx = sequentialStubContext([
+        () => ({ body: { uuid: 's-cancel-log', job_uuid: 'job-cancel-log' } }),
+      ]);
+      ctx.client.jobs.cancel = async () => undefined;
+      ctx.logger = createLogger({ level: 'info', write: (line) => lines.push(line) });
+
+      const { taskId } = await createGenerateTask(store, ctx);
+      await store.updateTaskStatus(taskId, 'cancelled', 'Client cancelled');
+
+      const audits = toolCallEntries(lines);
+      expect(audits).toHaveLength(1);
+      expect(audits[0]?.tool).toBe('generate_scenario');
+      expect(audits[0]?.success).toBe(false);
+      expect(typeof audits[0]?.key_fingerprint).toBe('string');
+      expect(typeof audits[0]?.duration_ms).toBe('number');
+
+      await store.getTask(taskId);
+      await expect(
+        store.updateTaskStatus(taskId, 'cancelled', 'Client cancelled')
+      ).rejects.toThrow(/terminal status/);
+      expect(toolCallEntries(lines)).toHaveLength(1);
+    });
   });
 });
