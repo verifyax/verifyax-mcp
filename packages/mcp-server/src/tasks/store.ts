@@ -68,9 +68,10 @@ export class VerifyaxTaskStore implements TaskStore {
       } catch (error) {
         // A thrown status fetch fails this poll, and a blocking tools/call aborts
         // on it. The task stays non-terminal, so this does not claim the audit
-        // slot. A later poll can still record the real outcome. Skip when a
-        // client cancel already wrote the line.
-        if (!this.auditedTaskIds.has(taskId)) {
+        // slot. A later poll can still record the real outcome. Skip the
+        // interim tool-call line when cancel already audited or is queued on the
+        // per-task lock (it will audit after this refresh releases the lock).
+        if (!this.auditedTaskIds.has(taskId) && !this.cancellationRequested.has(taskId)) {
           taskWork.ctx.logger.error(`${taskWork.kind} failed`, {
             error: error instanceof Error ? error.message : String(error),
           });
