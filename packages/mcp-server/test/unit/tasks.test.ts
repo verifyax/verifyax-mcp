@@ -602,16 +602,22 @@ describe('MCP tasks', () => {
           if (jobGets === 1) {
             await blockedJobGet;
           }
-          return new Response(JSON.stringify({ uuid: 'job-audit-race', current_status: 'COMPLETED' }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          });
+          return new Response(
+            JSON.stringify({ uuid: 'job-audit-race', current_status: 'COMPLETED' }),
+            {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            }
+          );
         }
         if (method === 'POST' && url.includes('/scenarios/generate')) {
-          return new Response(JSON.stringify({ uuid: 's-audit-race', job_uuid: 'job-audit-race' }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          });
+          return new Response(
+            JSON.stringify({ uuid: 's-audit-race', job_uuid: 'job-audit-race' }),
+            {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            }
+          );
         }
         return new Response(JSON.stringify({ message: 'unexpected' }), { status: 599 });
       },
@@ -631,9 +637,9 @@ describe('MCP tasks', () => {
 
     releaseJobGet();
     await refresh;
-    await expect(
-      store.updateTaskStatus(taskId, 'cancelled', 'Client cancelled')
-    ).rejects.toThrow(/terminal status/);
+    await expect(store.updateTaskStatus(taskId, 'cancelled', 'Client cancelled')).rejects.toThrow(
+      /terminal status/
+    );
 
     const task = await store.getTask(taskId);
     expect(task?.status).toBe('completed');
