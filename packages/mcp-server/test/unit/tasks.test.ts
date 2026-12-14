@@ -828,6 +828,71 @@ describe('MCP tasks', () => {
       expect(toolCallEntries(lines)).toHaveLength(1);
     });
 
+    it('logs only once when cancel is queued and an in-flight refresh throws', async () => {
+      const lines: string[] = [];
+      const store = new VerifyaxTaskStore();
+      let releaseJobGet!: () => void;
+      const blockedJobGet = new Promise<void>((resolve) => {
+        releaseJobGet = resolve;
+      });
+      let jobGets = 0;
+
+      const client = new VerifyaxClient({
+        apiKey: 'test',
+        baseUrl: 'https://api.test/api/v1',
+        webBaseUrl: 'https://api.test/web/api/v1',
+        maxRetries: 0,
+        fetch: async (url, init) => {
+          const method = (init?.method ?? 'GET').toUpperCase();
+          if (method === 'GET' && url.includes('/jobs/job-cancel-throw')) {
+            jobGets += 1;
+            if (jobGets === 1) {
+              await blockedJobGet;
+            }
+            return new Response(JSON.stringify({ message: 'upstream down' }), {
+              status: 500,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          if (method === 'POST' && url.includes('/scenarios/generate')) {
+            return new Response(
+              JSON.stringify({ uuid: 's-cancel-throw', job_uuid: 'job-cancel-throw' }),
+              {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+              }
+            );
+          }
+          return new Response(JSON.stringify({ message: 'unexpected' }), { status: 599 });
+        },
+      });
+      const ctx: ToolContext = {
+        client,
+        logger: createLogger({ level: 'info', write: (line) => lines.push(line) }),
+        apiKeyFingerprint: toolCallKeyFingerprint('test'),
+      };
+      ctx.client.jobs.cancel = async () => undefined;
+
+      const { taskId } = await createGenerateTask(store, ctx);
+      const refresh = store.getTask(taskId);
+      await vi.waitFor(() => {
+        expect(jobGets).toBe(1);
+      });
+
+      const cancel = store.updateTaskStatus(taskId, 'cancelled', 'Client cancelled');
+      releaseJobGet();
+      await expect(refresh).rejects.toThrow();
+      await cancel;
+
+      const task = await store.getTask(taskId);
+      expect(task?.status).toBe('cancelled');
+
+      const audits = toolCallEntries(lines);
+      expect(audits).toHaveLength(1);
+      expect(audits[0]?.tool).toBe('generate_scenario');
+      expect(audits[0]?.success).toBe(false);
+    });
+
     it('logs a client cancellation once', async () => {
       const lines: string[] = [];
       const store = new VerifyaxTaskStore();
