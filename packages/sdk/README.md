@@ -119,15 +119,15 @@ Both accept `{ timeoutMs, intervalMs, signal }`.
 
 ## Resources
 
-| Accessor             | Methods                                                                                                                                                                                                                       |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `client.agents`      | `create`, `list`, `get`, `update`, `delete`, `testAgentCard`, `testA2aConnection`, `testA2aMessage`, `testMcpConnection`, `testApiAgent`, `testApiAgentCurl`, `testApiAgentDirectline`                                        |
-| `client.scenarios`   | `generate`, `generateFromQna`, `list`, `get`, `update`, `delete`, `getJob`                                                                                                                                                    |
-| `client.simulations` | `creditPreview`, `simulate`, `get`, `list`, `listForScenario`, `cancel`, `delete`, `getEvaluation`, `getEvaluationReport`, `getOutput`, `downloadFile`, `waitForRun` |
-| `client.jobs`        | `list`, `get`, `cancel`, `retry`, `delete`, `pollUntilTerminal`                                                                                                                                                               |
-| `client.tags`        | `list`, `registerQna`                                                                                                                                                                                                         |
-| `client.usage`       | `getBalance`, `listEvents`, `getEvent`, `listCalls`                                                                                                                                                                           |
-| `client.logs`        | `list`                                                                                                                                                                                                                        |
+| Accessor             | Methods                                                                                                                                                                                |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client.agents`      | `create`, `list`, `get`, `update`, `delete`, `testAgentCard`, `testA2aConnection`, `testA2aMessage`, `testMcpConnection`, `testApiAgent`, `testApiAgentCurl`, `testApiAgentDirectline` |
+| `client.scenarios`   | `generate`, `generateFromQna`, `list`, `get`, `update`, `delete`, `getJob`                                                                                                             |
+| `client.simulations` | `creditPreview`, `simulate`, `get`, `list`, `listForScenario`, `cancel`, `delete`, `getEvaluation`, `getEvaluationReport`, `getOutput`, `downloadFile`, `waitForRun`                   |
+| `client.jobs`        | `list`, `get`, `cancel`, `retry`, `delete`, `pollUntilTerminal`                                                                                                                        |
+| `client.tags`        | `list`, `registerQna`                                                                                                                                                                  |
+| `client.usage`       | `getBalance`, `listEvents`, `getEvent`, `listCalls`                                                                                                                                    |
+| `client.logs`        | `list`                                                                                                                                                                                 |
 
 ## Types & the OpenAPI spec
 
