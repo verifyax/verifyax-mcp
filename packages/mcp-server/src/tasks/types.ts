@@ -13,6 +13,8 @@ export interface GenerateScenarioWork {
   isBatch: boolean;
   batchUuid?: string;
   batchScenarioUuids?: string[];
+  /** Wall-clock start of the tools/call (createTask). */
+  startedAtMs?: number;
 }
 
 export type EvaluatePhase = 'run' | 'eval';
@@ -24,6 +26,8 @@ export interface EvaluateAgentWork {
   creditsEstimate: number | null;
   evalJobUuid?: string;
   phase: EvaluatePhase;
+  /** Wall-clock start of the tools/call (createTask). */
+  startedAtMs?: number;
 }
 
 export type VerifyaxTaskWork = GenerateScenarioWork | EvaluateAgentWork;

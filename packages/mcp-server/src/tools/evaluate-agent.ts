@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { VerifyaxTaskStore } from '../tasks/store.js';
 import { TASK_TTL_BUFFER_MS } from '../tasks/types.js';
 import type { ToolContext } from './context.js';
-import { runTool } from './result.js';
+import { logToolCall, runTool } from './result.js';
 
 const NAME = 'evaluate_agent';
 
@@ -141,21 +141,31 @@ export function registerEvaluateAgent(
     },
     {
       createTask: async (args, extra) => {
-        const started = await startEvaluateAgent(ctx, args);
-        const pollBudgetMs = evaluatePollTimeoutMs(args.timeout_minutes);
-        const task = await extra.taskStore.createTask({
-          ttl: pollBudgetMs + TASK_TTL_BUFFER_MS,
-          pollInterval: TASK_POLL_INTERVAL_MS,
-        });
-        taskStore.setWork(task.taskId, {
-          kind: 'evaluate_agent',
-          ctx,
-          simulationUuid: started.simulationUuid,
-          creditsEstimate: started.creditsEstimate,
-          phase: 'run',
-          ...(started.evalJobUuid !== undefined ? { evalJobUuid: started.evalJobUuid } : {}),
-        });
-        return { task };
+        const startedAtMs = performance.now();
+        try {
+          const started = await startEvaluateAgent(ctx, args);
+          const pollBudgetMs = evaluatePollTimeoutMs(args.timeout_minutes);
+          const task = await extra.taskStore.createTask({
+            ttl: pollBudgetMs + TASK_TTL_BUFFER_MS,
+            pollInterval: TASK_POLL_INTERVAL_MS,
+          });
+          taskStore.setWork(task.taskId, {
+            kind: 'evaluate_agent',
+            ctx,
+            simulationUuid: started.simulationUuid,
+            creditsEstimate: started.creditsEstimate,
+            phase: 'run',
+            startedAtMs,
+            ...(started.evalJobUuid !== undefined ? { evalJobUuid: started.evalJobUuid } : {}),
+          });
+          return { task };
+        } catch (error) {
+          ctx.logger.error(`${NAME} failed`, {
+            error: error instanceof Error ? error.message : String(error),
+          });
+          logToolCall(ctx, NAME, false, startedAtMs);
+          throw error;
+        }
       },
       getTask: async (_args, extra) => {
         const task = await extra.taskStore.getTask(extra.taskId);

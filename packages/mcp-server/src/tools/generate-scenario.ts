@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { VerifyaxTaskStore } from '../tasks/store.js';
 import { TASK_TTL_BUFFER_MS } from '../tasks/types.js';
 import type { ToolContext } from './context.js';
-import { runTool } from './result.js';
+import { logToolCall, runTool } from './result.js';
 
 const NAME = 'generate_scenario';
 
@@ -141,25 +141,35 @@ export function registerGenerateScenario(
     },
     {
       createTask: async (args, extra) => {
-        const started = await startGenerateScenario(ctx, args);
-        const pollBudgetMs = generationPollTimeoutMs(args.num_scenarios ?? 1);
-        const task = await extra.taskStore.createTask({
-          ttl: pollBudgetMs + TASK_TTL_BUFFER_MS,
-          pollInterval: POLL_INTERVAL_MS,
-        });
-        taskStore.setWork(task.taskId, {
-          kind: 'generate_scenario',
-          ctx,
-          scenarioUuid: started.scenarioUuid,
-          jobUuid: started.jobUuid,
-          scenarioType: started.scenarioType,
-          isBatch: started.isBatch,
-          ...(started.batchUuid !== undefined ? { batchUuid: started.batchUuid } : {}),
-          ...(started.batchScenarioUuids !== undefined
-            ? { batchScenarioUuids: started.batchScenarioUuids }
-            : {}),
-        });
-        return { task };
+        const startedAtMs = performance.now();
+        try {
+          const started = await startGenerateScenario(ctx, args);
+          const pollBudgetMs = generationPollTimeoutMs(args.num_scenarios ?? 1);
+          const task = await extra.taskStore.createTask({
+            ttl: pollBudgetMs + TASK_TTL_BUFFER_MS,
+            pollInterval: POLL_INTERVAL_MS,
+          });
+          taskStore.setWork(task.taskId, {
+            kind: 'generate_scenario',
+            ctx,
+            scenarioUuid: started.scenarioUuid,
+            jobUuid: started.jobUuid,
+            scenarioType: started.scenarioType,
+            isBatch: started.isBatch,
+            startedAtMs,
+            ...(started.batchUuid !== undefined ? { batchUuid: started.batchUuid } : {}),
+            ...(started.batchScenarioUuids !== undefined
+              ? { batchScenarioUuids: started.batchScenarioUuids }
+              : {}),
+          });
+          return { task };
+        } catch (error) {
+          ctx.logger.error(`${NAME} failed`, {
+            error: error instanceof Error ? error.message : String(error),
+          });
+          logToolCall(ctx, NAME, false, startedAtMs);
+          throw error;
+        }
       },
       getTask: async (_args, extra) => {
         const task = await extra.taskStore.getTask(extra.taskId);

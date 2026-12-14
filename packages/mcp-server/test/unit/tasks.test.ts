@@ -1,6 +1,7 @@
 import type { Request } from '@modelcontextprotocol/sdk/types.js';
 import { VerifyaxClient } from '@verifyax/sdk';
 import { describe, expect, it, vi } from 'vitest';
+import { toolCallKeyFingerprint } from '../../src/api-key-fingerprint.js';
 import { createLogger } from '../../src/logging.js';
 import { VerifyaxTaskStore } from '../../src/tasks/store.js';
 import { startEvaluateAgent } from '../../src/tools/evaluate-agent.js';
@@ -36,7 +37,11 @@ function sequentialStubContext(
       });
     },
   });
-  return { client, logger: createLogger({ level: 'silent' }) };
+  return {
+    client,
+    logger: createLogger({ level: 'silent' }),
+    apiKeyFingerprint: toolCallKeyFingerprint('test'),
+  };
 }
 
 async function createGenerateTask(store: VerifyaxTaskStore, ctx: ToolContext) {
@@ -554,7 +559,11 @@ describe('MCP tasks', () => {
         return new Response(JSON.stringify({ message: 'unexpected' }), { status: 599 });
       },
     });
-    const ctx: ToolContext = { client, logger: createLogger({ level: 'silent' }) };
+    const ctx: ToolContext = {
+      client,
+      logger: createLogger({ level: 'silent' }),
+      apiKeyFingerprint: toolCallKeyFingerprint('test'),
+    };
 
     const { taskId } = await createGenerateTask(store, ctx);
     const refresh = store.getTask(taskId);
@@ -630,7 +639,11 @@ describe('MCP tasks', () => {
         return new Response(JSON.stringify({ message: 'unexpected' }), { status: 599 });
       },
     });
-    const ctx: ToolContext = { client, logger: createLogger({ level: 'silent' }) };
+    const ctx: ToolContext = {
+      client,
+      logger: createLogger({ level: 'silent' }),
+      apiKeyFingerprint: toolCallKeyFingerprint('test'),
+    };
 
     const started = await startEvaluateAgent(ctx, {
       agent_uuid: 'agent-1',
@@ -659,5 +672,59 @@ describe('MCP tasks', () => {
     // runExclusive serializes the concurrent refreshes: the blocked first refresh holds the
     // lock, so the second getTask does not kick off a second run fetch.
     expect(runGets).toBe(1);
+  });
+
+  describe('tool-call audit logging', () => {
+    function toolCallEntries(lines: string[]): Record<string, unknown>[] {
+      return lines
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter((entry) => entry.msg === 'tool call');
+    }
+
+    it('logs one info line when generation completes and not on a second poll', async () => {
+      const lines: string[] = [];
+      const store = new VerifyaxTaskStore();
+      const ctx = sequentialStubContext([
+        () => ({ body: { uuid: 's-log', job_uuid: 'job-log' } }),
+        () => ({ body: { uuid: 'job-log', current_status: 'COMPLETED' } }),
+      ]);
+      ctx.logger = createLogger({ level: 'info', write: (line) => lines.push(line) });
+
+      const { taskId } = await createGenerateTask(store, ctx);
+      await store.getTask(taskId);
+      expect(toolCallEntries(lines)).toHaveLength(1);
+      expect(toolCallEntries(lines)[0]?.tool).toBe('generate_scenario');
+      expect(toolCallEntries(lines)[0]?.success).toBe(true);
+
+      await store.getTask(taskId);
+      expect(toolCallEntries(lines)).toHaveLength(1);
+    });
+
+    it('logs info with success false when generation fails, keeping the error log', async () => {
+      const lines: string[] = [];
+      const store = new VerifyaxTaskStore();
+      const ctx = sequentialStubContext([
+        () => ({ body: { uuid: 's-fail', job_uuid: 'job-fail' } }),
+        () => ({
+          body: {
+            uuid: 'job-fail',
+            current_status: 'FAILED',
+            error_details: 'boom',
+          },
+        }),
+      ]);
+      ctx.logger = createLogger({ level: 'info', write: (line) => lines.push(line) });
+
+      const { taskId } = await createGenerateTask(store, ctx);
+      await store.getTask(taskId);
+
+      const parsed = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(
+        parsed.some((entry) => entry.level === 'error' && entry.msg === 'generate_scenario failed')
+      ).toBe(true);
+      const audits = toolCallEntries(lines);
+      expect(audits).toHaveLength(1);
+      expect(audits[0]?.success).toBe(false);
+    });
   });
 });

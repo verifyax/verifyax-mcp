@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { VerifyaxClient } from '@verifyax/sdk';
 import { describe, expect, it } from 'vitest';
+import { toolCallKeyFingerprint } from '../../src/api-key-fingerprint.js';
 import { createLogger } from '../../src/logging.js';
 import { SERVER_NAME, SERVER_VERSION, createServer } from '../../src/server.js';
 
@@ -24,6 +25,7 @@ describe('@verifyax/mcp-server', () => {
     const { server, taskStore } = createServer({
       client: new VerifyaxClient({ apiKey: 'unused-in-this-test' }),
       logger: createLogger({ level: 'silent' }),
+      apiKeyFingerprint: toolCallKeyFingerprint('unused-in-this-test'),
     });
     expect(server).toBeDefined();
     expect(taskStore).toBeDefined();
