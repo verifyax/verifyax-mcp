@@ -21,6 +21,8 @@ export class VerifyaxTaskStore implements TaskStore {
   private readonly work = new Map<string, VerifyaxTaskWork>();
   /** Fallback start time when {@link VerifyaxTaskWork.startedAtMs} is omitted (tests). */
   private readonly workStoredAtMs = new Map<string, number>();
+  /** Tasks whose terminal outcome (completion or client cancel) was already audited. */
+  private readonly auditedTaskIds = new Set<string>();
   /** Serializes refresh/cancel per task so concurrent polls cannot race. */
   private readonly taskLocks = new Map<string, Promise<void>>();
 
@@ -55,8 +57,22 @@ export class VerifyaxTaskStore implements TaskStore {
         return;
       }
 
-      const outcome = await this.refreshWork(taskId, taskWork);
-      await this.applyOutcomeIfActive(taskId, outcome, sessionId);
+      try {
+        const outcome = await this.refreshWork(taskId, taskWork);
+        await this.applyOutcomeIfActive(taskId, outcome, sessionId);
+      } catch (error) {
+        // A thrown status fetch fails this poll, and a blocking tools/call aborts
+        // on it. The task stays non-terminal, so this does not claim the audit
+        // slot. A later poll can still record the real outcome. Skip when a
+        // client cancel already wrote the line.
+        if (!this.auditedTaskIds.has(taskId)) {
+          taskWork.ctx.logger.error(`${taskWork.kind} failed`, {
+            error: error instanceof Error ? error.message : String(error),
+          });
+          this.emitToolCall(taskId, false);
+        }
+        throw error;
+      }
     });
 
     return this.inner.getTask(taskId, sessionId);
@@ -82,6 +98,8 @@ export class VerifyaxTaskStore implements TaskStore {
     sessionId?: string
   ): Promise<void> {
     if (status === 'cancelled') {
+      // Claim the audit before any await so an in-flight completion cannot also log.
+      this.auditToolCall(taskId, false);
       await this.cancelVerifyaxWork(taskId);
     }
     await this.inner.updateTaskStatus(taskId, status, statusMessage, sessionId);
@@ -97,6 +115,7 @@ export class VerifyaxTaskStore implements TaskStore {
   cleanup(): void {
     this.work.clear();
     this.workStoredAtMs.clear();
+    this.auditedTaskIds.clear();
     this.taskLocks.clear();
     this.inner.cleanup();
   }
@@ -176,17 +195,29 @@ export class VerifyaxTaskStore implements TaskStore {
   }
 
   private logTaskToolCall(taskId: string, outcome: TaskRefreshOutcome): void {
-    const work = this.work.get(taskId);
-    if (!work) {
-      return;
-    }
-    const startedAtMs =
-      work.startedAtMs ?? this.workStoredAtMs.get(taskId) ?? performance.now();
     const success =
       outcome.status !== 'cancelled' &&
       outcome.status !== 'failed' &&
       outcome.result !== undefined &&
       outcome.result.isError !== true;
+    this.auditToolCall(taskId, success);
+  }
+
+  /** Record the terminal audit at most once. A missing work record is not a claim. */
+  private auditToolCall(taskId: string, success: boolean): void {
+    if (this.auditedTaskIds.has(taskId) || !this.work.has(taskId)) {
+      return;
+    }
+    this.auditedTaskIds.add(taskId);
+    this.emitToolCall(taskId, success);
+  }
+
+  private emitToolCall(taskId: string, success: boolean): void {
+    const work = this.work.get(taskId);
+    if (!work) {
+      return;
+    }
+    const startedAtMs = work.startedAtMs ?? this.workStoredAtMs.get(taskId) ?? performance.now();
     logToolCall(work.ctx, work.kind, success, startedAtMs);
   }
 
