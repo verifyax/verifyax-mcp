@@ -4,10 +4,35 @@ import {
   createRegisterAgentHandler,
   directLineUrlFromRegion,
   resolveAgentType,
+  resolveIncludeFullScenario,
 } from '../../src/tools/register-agent.js';
 import { payloadOf, stubContext } from './helpers.js';
 
 describe('register_agent', () => {
+  it('maps include_full_context to include_full_scenario on create', async () => {
+    const { ctx, calls } = stubContext([
+      { method: 'POST', match: 'agent-card', body: { name: 'Some Agent' } },
+      { method: 'POST', match: '/agents', body: { uuid: 'a-legacy', name: 'legacy' } },
+    ]);
+    await createRegisterAgentHandler(ctx)({
+      name: 'legacy',
+      agent_url: 'https://x',
+      include_full_context: 'first_only',
+    });
+    expect(calls[1]?.body).toMatchObject({
+      agent_parameters: { include_full_scenario: 'first_only' },
+    });
+  });
+
+  it('rejects conflicting include_full_scenario and include_full_context', () => {
+    expect(() =>
+      resolveIncludeFullScenario({
+        include_full_scenario: 'always',
+        include_full_context: 'never',
+      })
+    ).toThrow(/disagree/);
+  });
+
   it('checks the A2A card, then creates the agent', async () => {
     const { ctx, calls } = stubContext([
       { method: 'POST', match: 'agent-card', body: { name: 'Some Agent' } },

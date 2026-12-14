@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createGenerateScenarioHandler,
+  generateScenarioInputSchema,
   generationPollTimeoutMs,
 } from '../../src/tools/generate-scenario.js';
 import { payloadOf, stubContext } from './helpers.js';
@@ -50,6 +51,41 @@ describe('generate_scenario', () => {
     const payload = payloadOf<{ success: boolean; reason: string }>(result);
     expect(result.isError).toBe(true);
     expect(payload.reason).toContain('skill tags registry');
+  });
+
+  it('rejects tag_files values longer than 120 characters', () => {
+    const longTopic = 'x'.repeat(121);
+    const parsed = generateScenarioInputSchema.safeParse({
+      name: 'demo',
+      scenario_type: 'info_exchange',
+      tags: ['empathy'],
+      tag_files: { file_tag: longTopic },
+    });
+    expect(parsed.success).toBe(false);
+  });
+
+  it('forwards tag_files on the generate request body', async () => {
+    const { ctx, calls } = stubContext([
+      {
+        method: 'POST',
+        match: '/scenarios/generate',
+        body: { uuid: 's-tf', job_uuid: 'job-tf' },
+      },
+      {
+        method: 'GET',
+        match: '/jobs/job-tf',
+        body: { uuid: 'job-tf', current_status: 'COMPLETED' },
+      },
+    ]);
+    await createGenerateScenarioHandler(ctx)({
+      name: 'demo',
+      scenario_type: 'info_exchange',
+      tags: ['empathy', 'file_tag'],
+      tag_files: { file_tag: 'A brief for a campaign' },
+    });
+    expect(calls[0]?.body).toMatchObject({
+      tag_files: { file_tag: 'A brief for a campaign' },
+    });
   });
 
   it('does not send the stripped definition_format knob', async () => {

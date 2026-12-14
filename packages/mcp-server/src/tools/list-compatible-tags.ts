@@ -10,7 +10,8 @@ const DESCRIPTION =
   'Lists the full skill-tag catalogue filtered to tags compatible with a given scenario type ' +
   '(info_exchange or interview). Use recommend_scenario_tags or search_scenario_tags for a ranked ' +
   'shortlist when the user gave natural language or the list is too large. Returns each tag’s name, ' +
-  'category, and description, and flags QnA tags that must be the only tag.';
+  'category, description, requires_authored_file (for generate_scenario tag_files), and flags QnA ' +
+  'tags that must be the only tag.';
 
 // Declared via z.object(...).shape to match the other tools (was a bare literal).
 const inputObject = z.object({
@@ -79,6 +80,7 @@ export function registerListCompatibleTags(server: McpServer, ctx: ToolContext):
             description: tag.description ?? null,
             benchmark_family: tag.benchmark_family ?? null,
             must_be_sole_tag: benchmarkFamilies(tag).includes('qna'),
+            requires_authored_file: tag.requires_authored_file === true,
           })),
         };
       })

@@ -11,7 +11,8 @@ const NAME = 'generate_scenario';
 
 const DESCRIPTION =
   'Generates a new test scenario of a given type (info_exchange or interview) with optional skill ' +
-  'tags and context. The scenario is written as a new-engine simulation_input document. ' +
+  'tags, optional tag_files topics for file-tested tags, and context. The scenario is written as a ' +
+  'new-engine simulation_input document. ' +
   'info_exchange needs at least two skill tags; interview needs exactly one. Invalid tag names, ' +
   'incompatible tags, or a tag count the new engine cannot build fail immediately with 400/422 ' +
   'before a job is queued; use recommend_scenario_tags, search_scenario_tags, or ' +
@@ -69,9 +70,18 @@ const inputObject = z.object({
     .optional()
     .describe('Batch only; tags drawn per scenario from tag_pool.'),
   max_tags_per_npc: z.number().int().min(1).optional().describe('Batch only; caps tags per NPC.'),
+  tag_files: z
+    .record(z.string(), z.string().max(120))
+    .optional()
+    .describe(
+      'Optional short topic per tag name for file-tested tags (requires_authored_file) you selected in tags, tag_pool, or include_tags; the platform writes the file.'
+    ),
 });
 type Input = z.infer<typeof inputObject>;
 const inputSchema = inputObject.shape;
+
+/** Exposed for unit tests that assert Zod input validation. */
+export const generateScenarioInputSchema = inputObject;
 
 function buildGenerateRequest(args: Input): GenerateScenarioRequest {
   return {
@@ -84,6 +94,7 @@ function buildGenerateRequest(args: Input): GenerateScenarioRequest {
     ...(args.include_tags !== undefined ? { include_tags: args.include_tags } : {}),
     ...(args.total_tags !== undefined ? { total_tags: args.total_tags } : {}),
     ...(args.max_tags_per_npc !== undefined ? { max_tags_per_npc: args.max_tags_per_npc } : {}),
+    ...(args.tag_files !== undefined ? { tag_files: args.tag_files } : {}),
   };
 }
 

@@ -74,6 +74,10 @@ const inputObject = z.object({
   directline: directlineInputSchema.optional(),
   mcp: mcpInputSchema.optional(),
   include_full_scenario: z.enum(['always', 'never', 'first_only']).optional(),
+  include_full_context: z
+    .enum(['always', 'never', 'first_only'])
+    .optional()
+    .describe('Deprecated alias for include_full_scenario.'),
   include_message_history: z.boolean().optional(),
   timeout: z.number().int().min(500).optional().describe('Request timeout in milliseconds.'),
   default_output_modes: z.array(z.string()).optional(),
@@ -82,6 +86,22 @@ const inputObject = z.object({
 });
 type Input = z.infer<typeof inputObject>;
 const inputSchema = inputObject.shape;
+
+type IncludeFullScenario = NonNullable<Input['include_full_scenario']>;
+
+/** Prefer include_full_scenario; include_full_context is a deprecated alias. */
+export function resolveIncludeFullScenario(args: {
+  include_full_scenario?: IncludeFullScenario;
+  include_full_context?: IncludeFullScenario;
+}): IncludeFullScenario | undefined {
+  const { include_full_scenario: scenario, include_full_context: legacy } = args;
+  if (scenario !== undefined && legacy !== undefined && scenario !== legacy) {
+    throw new VerifyaxError(
+      'include_full_scenario and include_full_context disagree; use include_full_scenario only.'
+    );
+  }
+  return scenario ?? legacy;
+}
 
 /** Map a Direct Line region to the regional host URL. */
 export function directLineUrlFromRegion(
@@ -134,8 +154,8 @@ function buildFlatAgentParameters(args: Input): AgentParameters {
   if (args.token !== undefined) params.token = args.token;
   if (args.basic_username !== undefined) params.basic_username = args.basic_username;
   if (args.basic_password !== undefined) params.basic_password = args.basic_password;
-  if (args.include_full_scenario !== undefined)
-    params.include_full_scenario = args.include_full_scenario;
+  const includeFullScenario = resolveIncludeFullScenario(args);
+  if (includeFullScenario !== undefined) params.include_full_scenario = includeFullScenario;
   if (args.include_message_history !== undefined) {
     params.include_message_history = args.include_message_history;
   }

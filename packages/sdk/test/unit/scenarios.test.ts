@@ -22,6 +22,27 @@ describe('scenarios', () => {
     expect(result.job_uuid).toBe('job-1');
   });
 
+  it('forwards tag_files on generate', async () => {
+    let received: unknown;
+    server.use(
+      http.post(`${API_BASE}/scenarios/generate`, async ({ request }) => {
+        received = await request.json();
+        return HttpResponse.json({ uuid: 'scn-2', job_uuid: 'job-2' }, { status: 201 });
+      })
+    );
+
+    await makeClient().scenarios.generate({
+      name: 'mcp-test-tag-files',
+      scenario_type: 'info_exchange',
+      tags: ['empathy', 'file_tag'],
+      tag_files: { file_tag: 'A brief for a marketing campaign' },
+    });
+
+    expect(received).toMatchObject({
+      tag_files: { file_tag: 'A brief for a marketing campaign' },
+    });
+  });
+
   it('generates from inline Q&A', async () => {
     let received: unknown;
     server.use(
