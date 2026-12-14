@@ -5,6 +5,7 @@ import {
   isTerminal,
 } from '@modelcontextprotocol/sdk/experimental/tasks/index.js';
 import type { Request, RequestId, Result, Task } from '@modelcontextprotocol/sdk/types.js';
+import { logToolCall } from '../tools/result.js';
 import { refreshEvaluateAgentWork } from './resolve-evaluate.js';
 import { refreshGenerateScenarioWork } from './resolve-generate.js';
 import type { TaskRefreshOutcome, VerifyaxTaskWork } from './types.js';
@@ -18,12 +19,15 @@ import type { TaskRefreshOutcome, VerifyaxTaskWork } from './types.js';
 export class VerifyaxTaskStore implements TaskStore {
   private readonly inner = new InMemoryTaskStore();
   private readonly work = new Map<string, VerifyaxTaskWork>();
+  /** Fallback start time when {@link VerifyaxTaskWork.startedAtMs} is omitted (tests). */
+  private readonly workStoredAtMs = new Map<string, number>();
   /** Serializes refresh/cancel per task so concurrent polls cannot race. */
   private readonly taskLocks = new Map<string, Promise<void>>();
 
   /** Attach VerifyAX work to a task created via {@link createTask}. */
   setWork(taskId: string, taskWork: VerifyaxTaskWork): void {
     this.work.set(taskId, taskWork);
+    this.workStoredAtMs.set(taskId, performance.now());
   }
 
   getWork(taskId: string): VerifyaxTaskWork | undefined {
@@ -92,6 +96,7 @@ export class VerifyaxTaskStore implements TaskStore {
 
   cleanup(): void {
     this.work.clear();
+    this.workStoredAtMs.clear();
     this.taskLocks.clear();
     this.inner.cleanup();
   }
@@ -149,6 +154,8 @@ export class VerifyaxTaskStore implements TaskStore {
       return;
     }
 
+    this.logTaskToolCall(taskId, outcome);
+
     if (outcome.status === 'cancelled') {
       await this.inner.updateTaskStatus(
         taskId,
@@ -166,6 +173,21 @@ export class VerifyaxTaskStore implements TaskStore {
     }
 
     await this.inner.updateTaskStatus(taskId, outcome.status, outcome.statusMessage, sessionId);
+  }
+
+  private logTaskToolCall(taskId: string, outcome: TaskRefreshOutcome): void {
+    const work = this.work.get(taskId);
+    if (!work) {
+      return;
+    }
+    const startedAtMs =
+      work.startedAtMs ?? this.workStoredAtMs.get(taskId) ?? performance.now();
+    const success =
+      outcome.status !== 'cancelled' &&
+      outcome.status !== 'failed' &&
+      outcome.result !== undefined &&
+      outcome.result.isError !== true;
+    logToolCall(work.ctx, work.kind, success, startedAtMs);
   }
 
   private async cancelVerifyaxWork(taskId: string): Promise<void> {

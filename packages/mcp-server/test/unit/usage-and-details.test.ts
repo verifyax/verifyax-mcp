@@ -1,6 +1,7 @@
 import type { UsageEvent } from '@verifyax/sdk';
 import { describe, expect, it } from 'vitest';
 import { createLogger } from '../../src/logging.js';
+import { TEST_API_KEY_FINGERPRINT } from './helpers.js';
 import type { ToolContext } from '../../src/tools/context.js';
 import { createGetRunDetailsHandler } from '../../src/tools/get-run-details.js';
 import { createGetUsageSummaryHandler, summarizeUsage } from '../../src/tools/get-usage-summary.js';
@@ -12,6 +13,7 @@ function pagingContext(pages: UsageEvent[][]): ToolContext {
   // Minimal fake — only usage.listEvents is exercised by these tests.
   return {
     logger: createLogger({ level: 'silent' }),
+    apiKeyFingerprint: TEST_API_KEY_FINGERPRINT,
     client: { usage: { listEvents: async () => pages[call++] ?? [] } },
   } as unknown as ToolContext;
 }

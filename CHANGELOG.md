@@ -7,6 +7,11 @@ packages are versioned in lockstep for v1.x. Format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **`@verifyax/mcp-server`:** Logs every tool call at info (`tool`, `key_fingerprint`, `success`,
+  `duration_ms`). The API key is never written; failures keep their existing error log lines.
+
 Resynced the SDK's OpenAPI mirror to the canonical gateway spec (now 90 operations). The spec
 dropped the score-shortcut endpoints that upstream issue #3095 flagged as wrongly enveloped, so the
 SDK helpers built on them are removed. A follow-up pass then reconciled four SDK-vs-spec drifts

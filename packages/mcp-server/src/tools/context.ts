@@ -5,4 +5,6 @@ import type { Logger } from '../logging.js';
 export interface ToolContext {
   client: VerifyaxClient;
   logger: Logger;
+  /** Stable fingerprint of the VerifyAX API key (never the key itself). */
+  apiKeyFingerprint: string;
 }

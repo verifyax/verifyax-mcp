@@ -1,7 +1,11 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { VerifyaxClient } from '@verifyax/sdk';
+import { toolCallKeyFingerprint } from '../../src/api-key-fingerprint.js';
 import { createLogger } from '../../src/logging.js';
 import type { ToolContext } from '../../src/tools/context.js';
+
+export const TEST_API_KEY = 'test';
+export const TEST_API_KEY_FINGERPRINT = toolCallKeyFingerprint(TEST_API_KEY);
 
 export interface StubRoute {
   /** HTTP method to match (defaults to any). */
@@ -28,7 +32,7 @@ export function stubContext(routes: StubRoute[]): Stub {
   const calls: CapturedCall[] = [];
 
   const client = new VerifyaxClient({
-    apiKey: 'test',
+    apiKey: TEST_API_KEY,
     baseUrl: 'https://api.test/api/v1',
     webBaseUrl: 'https://api.test/web/api/v1',
     // Tool tests assert exact call counts; retry behavior is covered in the SDK.
@@ -59,7 +63,14 @@ export function stubContext(routes: StubRoute[]): Stub {
     },
   });
 
-  return { ctx: { client, logger: createLogger({ level: 'silent' }) }, calls };
+  return {
+    ctx: {
+      client,
+      logger: createLogger({ level: 'silent' }),
+      apiKeyFingerprint: TEST_API_KEY_FINGERPRINT,
+    },
+    calls,
+  };
 }
 
 /** Parse the JSON payload from a tool result's text content block. */

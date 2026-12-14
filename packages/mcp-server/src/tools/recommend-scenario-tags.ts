@@ -3,7 +3,7 @@ import { NotFoundError, VerifyaxError } from '@verifyax/sdk';
 import { z } from 'zod';
 import { translateError, type ToolError } from '../error-translation.js';
 import type { ToolContext } from './context.js';
-import { runTool, toolResult } from './result.js';
+import { logToolCall, runTool, toolResult } from './result.js';
 
 const NAME = 'recommend_scenario_tags';
 
@@ -69,6 +69,8 @@ function translateRecommendError(error: unknown): ToolError {
 export function createRecommendScenarioTagsHandler(ctx: ToolContext) {
   return (args: Input) => {
     if (!hasRecommendationContext(args)) {
+      const startedAtMs = performance.now();
+      logToolCall(ctx, NAME, false, startedAtMs);
       return Promise.resolve(
         toolResult(
           {

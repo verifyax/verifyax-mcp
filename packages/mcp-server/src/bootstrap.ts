@@ -1,6 +1,7 @@
 // Shared startup wiring for stdio and HTTP entry points.
 
 import { VerifyaxClient, type VerifyaxClientOptions } from '@verifyax/sdk';
+import { toolCallKeyFingerprint } from './api-key-fingerprint.js';
 import { readApiKey } from './auth.js';
 import { createLogger, type Logger } from './logging.js';
 import { assertTargetEnvironment } from './target-env.js';
@@ -26,8 +27,9 @@ export function buildVerifyaxClientOptions(
 export function createToolContext(env: NodeJS.ProcessEnv = process.env): ToolContext {
   assertTargetEnvironment(env);
   const logger = createLogger();
-  const client = new VerifyaxClient(buildVerifyaxClientOptions(readApiKey(env), env));
-  return { client, logger };
+  const apiKey = readApiKey(env);
+  const client = new VerifyaxClient(buildVerifyaxClientOptions(apiKey, env));
+  return { client, logger, apiKeyFingerprint: toolCallKeyFingerprint(apiKey) };
 }
 
 /** Build tool context for HTTP mode (API key supplied by the MCP client per session). */
@@ -37,7 +39,7 @@ export function createToolContextFromApiKey(
   env: NodeJS.ProcessEnv = process.env
 ): ToolContext {
   const client = new VerifyaxClient(buildVerifyaxClientOptions(apiKey, env));
-  return { client, logger };
+  return { client, logger, apiKeyFingerprint: toolCallKeyFingerprint(apiKey) };
 }
 
 export function reportFatal(error: unknown): never {

@@ -26,3 +26,15 @@ export function fingerprintApiKey(
     .update(processKey) // codeql[js/insufficient-password-hash]: not a password; in-memory HMAC identity
     .digest('hex');
 }
+
+const TOOL_CALL_FINGERPRINT_LABEL = 'verifyax-mcp-tool-call';
+
+/**
+ * Stable, cross-process identity for correlating tool-call logs to an API key.
+ * The digest is not reversible; someone who holds the key can recompute it.
+ */
+export function toolCallKeyFingerprint(apiKey: string): string {
+  return createHmac('sha256', apiKey)
+    .update(TOOL_CALL_FINGERPRINT_LABEL) // codeql[js/insufficient-password-hash]: not a password; audit log identity
+    .digest('hex');
+}

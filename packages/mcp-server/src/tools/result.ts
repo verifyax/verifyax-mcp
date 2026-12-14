@@ -2,6 +2,22 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { translateError, type ToolError } from '../error-translation.js';
 import type { ToolContext } from './context.js';
 
+/** Info audit line for one completed tool invocation (success or failure). */
+export function logToolCall(
+  ctx: ToolContext,
+  tool: string,
+  success: boolean,
+  startedAtMs: number
+): void {
+  const duration_ms = Math.max(0, Math.round(performance.now() - startedAtMs));
+  ctx.logger.info('tool call', {
+    tool,
+    key_fingerprint: ctx.apiKeyFingerprint,
+    success,
+    duration_ms,
+  });
+}
+
 /**
  * Serialize a tool payload into an MCP tool result. Payloads are JSON so Claude
  * can read structured data; `isError` flags failures (the payload is the
@@ -25,13 +41,17 @@ export async function runTool(
   body: () => Promise<Record<string, unknown>>,
   translate: (error: unknown) => ToolError = translateError
 ): Promise<CallToolResult> {
+  const startedAtMs = performance.now();
   try {
     const data = await body();
-    return toolResult({ success: true, ...data });
+    const result = toolResult({ success: true, ...data });
+    logToolCall(ctx, toolName, true, startedAtMs);
+    return result;
   } catch (error) {
     ctx.logger.error(`${toolName} failed`, {
       error: error instanceof Error ? error.message : String(error),
     });
+    logToolCall(ctx, toolName, false, startedAtMs);
     return toolResult(translate(error), true);
   }
 }

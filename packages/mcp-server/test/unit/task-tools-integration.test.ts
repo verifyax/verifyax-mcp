@@ -2,6 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { VerifyaxClient } from '@verifyax/sdk';
 import { afterEach, describe, expect, it } from 'vitest';
+import { toolCallKeyFingerprint } from '../../src/api-key-fingerprint.js';
 import { createLogger } from '../../src/logging.js';
 import { createServer } from '../../src/server.js';
 import { payloadOf } from './helpers.js';
@@ -49,6 +50,7 @@ describe('task tool registration (in-memory MCP)', () => {
     const { server } = createServer({
       client: stubClient(handlers),
       logger: createLogger({ level: 'silent' }),
+      apiKeyFingerprint: toolCallKeyFingerprint('test'),
     });
     await server.connect(serverTransport);
     client = new Client({ name: 'task-integration', version: '0.0.0' });
