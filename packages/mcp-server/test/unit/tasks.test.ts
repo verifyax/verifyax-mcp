@@ -777,9 +777,9 @@ describe('MCP tasks', () => {
       expect(typeof audits[0]?.duration_ms).toBe('number');
 
       await store.getTask(taskId);
-      await expect(
-        store.updateTaskStatus(taskId, 'cancelled', 'Client cancelled')
-      ).rejects.toThrow(/terminal status/);
+      await expect(store.updateTaskStatus(taskId, 'cancelled', 'Client cancelled')).rejects.toThrow(
+        /terminal status/
+      );
       expect(toolCallEntries(lines)).toHaveLength(1);
     });
   });

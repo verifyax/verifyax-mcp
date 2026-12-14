@@ -7,11 +7,6 @@ packages are versioned in lockstep for v1.x. Format follows
 
 ## [Unreleased]
 
-### Changed
-
-- **`@verifyax/mcp-server`:** Logs every tool call at info (`tool`, `key_fingerprint`, `success`,
-  `duration_ms`). The API key is never written; failures keep their existing error log lines.
-
 Resynced the SDK's OpenAPI mirror to the canonical gateway spec (now 90 operations). The spec
 dropped the score-shortcut endpoints that upstream issue #3095 flagged as wrongly enveloped, so the
 SDK helpers built on them are removed. A follow-up pass then reconciled four SDK-vs-spec drifts
@@ -46,6 +41,18 @@ exposed by the sync, each verified against the live API first.
 - `generate_scenario` no longer sends the `definition_format` field. Generation now defaults to the
   new engine's `simulation_input` format (verifyax/verification#5501, closed 2026-10-15), and the
   gateway strips undocumented generate fields anyway.
+
+## [0.5.1] - 2026-12-14
+
+Patch release: every MCP tool call is recorded at info level for usage tracing without logging API
+keys.
+
+### Changed
+
+- **`@verifyax/mcp-server`:** Logs every tool call at info (`tool`, `key_fingerprint`, `success`,
+  `duration_ms`). The API key is never written; failures keep their existing error log lines.
+  Long-running task tools (`generate_scenario`, `evaluate_agent`) audit on completion or client
+  cancel; thrown status polls during task refresh are logged before the poll rethrows.
 
 ## [0.5.0] - 2026-11-16
 
@@ -396,7 +403,8 @@ First public release. `@verifyax/sdk` and `@verifyax/mcp-server` published to np
 - Documentation: top-level README, per-package READMEs, `docs/tool-descriptions.md`,
   `CONTRIBUTING.md`.
 
-[Unreleased]: https://github.com/verifyax/verifyax-mcp/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/verifyax/verifyax-mcp/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/verifyax/verifyax-mcp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/verifyax/verifyax-mcp/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/verifyax/verifyax-mcp/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/verifyax/verifyax-mcp/compare/v0.3.7...v0.4.0
