@@ -3980,7 +3980,7 @@ export interface components {
             category?: string;
             /** @description Capability being measured. */
             description?: string;
-            /** @description Benchmark family when set (e.g. gaia, gdpval, qna). Benchmark tags are generally info_exchange only; qna tags are interview only and must be the sole tag. */
+            /** @description Benchmark family when set (e.g. app_bench, qna). Benchmark tags are generally info_exchange only; qna tags are interview only and must be the sole tag. */
             benchmark_family?: string | string[];
             /** @description Scenario types that may use this tag. Empty array means not selectable. When omitted, treat as both info_exchange and interview (UI backward compat). */
             allowed_scenario_types?: ("info_exchange" | "interview")[];
@@ -4075,12 +4075,6 @@ export interface components {
         JobUuidQueryOptional: string;
         /** @description Filter usage events or other lists to this scenario UUID. */
         ScenarioUuidQueryOptional: string;
-        /** @description Return corpora created at or after this instant (RFC 3339 date-time). */
-        CreatedAfter: string;
-        /** @description Return corpora created at or before this instant (RFC 3339 date-time). */
-        CreatedBefore: string;
-        /** @description Match corpora having any of these tag strings (OR semantics; repeated query params). */
-        Tags: string[];
         /** @description Filter by scenario type (`info_exchange` or `interview`). */
         ScenarioType: "info_exchange" | "interview";
         /** @description Repeatable filter on scenario row `status`. Values: `INIT`, `PROCESSING`, `SUCCESS`, `FAILED`, `CANCELLED`. `SUCCESS` means the scenario is materialised and runnable (`definition_bucket_path` set and scenario JSON uploaded). Use `scenario_creation_job_status` on list/get responses to track in-flight generation jobs. */

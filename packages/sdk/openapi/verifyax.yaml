@@ -3784,31 +3784,6 @@ components:
       schema:
         type: string
         format: uuid
-    CreatedAfter:
-      name: created_after
-      in: query
-      description: Return corpora created at or after this instant (RFC 3339 date-time).
-      schema:
-        type: string
-        format: date-time
-    CreatedBefore:
-      name: created_before
-      in: query
-      description: Return corpora created at or before this instant (RFC 3339 date-time).
-      schema:
-        type: string
-        format: date-time
-    Tags:
-      name: tags
-      in: query
-      required: false
-      description: Match corpora having any of these tag strings (OR semantics; repeated query params).
-      schema:
-        type: array
-        items:
-          type: string
-      style: form
-      explode: true
     ScenarioType:
       name: scenario_type
       in: query
@@ -7750,7 +7725,7 @@ components:
               items:
                 type: string
           description: >
-            Benchmark family when set (e.g. gaia, gdpval, qna). Benchmark tags are generally
+            Benchmark family when set (e.g. app_bench, qna). Benchmark tags are generally
             info_exchange only; qna tags are interview only and must be the sole tag.
         allowed_scenario_types:
           type: array
