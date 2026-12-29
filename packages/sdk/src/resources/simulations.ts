@@ -90,7 +90,13 @@ export class SimulationsResource {
   // on the evaluation payload, so the standalone getEvaluationScores()/getScores()
   // helpers were dropped.
 
-  /** Parsed JSON run output (ScenarioOutput / response.json) for a completed run. */
+  /**
+   * Served run output for a completed run: outcome, timing, and the conversation
+   * in `history.entries`. Each entry has `index`, `transcript_index`, `timestamp`,
+   * `kind`, and `transcript_entry` (`timestamp`, `from_agent`, `to_agent`,
+   * `content`, `files`). The published OpenAPI spec still types the body as a
+   * free-form object.
+   */
   async getOutput(simulationUuid: string): Promise<RunOutput> {
     return this.client.request<RunOutput>('GET', `/simulations/${simulationUuid}/output`);
   }

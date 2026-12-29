@@ -365,7 +365,9 @@ export type Evaluation = Schemas['GetEvaluationResponse'];
 export type SimulationEvaluationEnvelope = Schemas['PublicSimulationEvaluationResponse'];
 
 /**
- * Parsed ScenarioOutput / response.json for a completed run. The spec types the
+ * Served run output for a completed run. Includes `id`, `name`, `outcome`,
+ * `reason`, `started_at`, `completed_at`, `duration_seconds`, `total_messages`,
+ * and `history.entries[]` with the conversation turns. The spec still types the
  * body as a free-form object, so this stays an open bag.
  */
 export interface RunOutput {
