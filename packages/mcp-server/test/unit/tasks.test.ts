@@ -9,6 +9,52 @@ import { startGenerateScenario } from '../../src/tools/generate-scenario.js';
 import type { ToolContext } from '../../src/tools/context.js';
 import { payloadOf } from './helpers.js';
 
+/** Public evaluation job payload: report fields, skill labels, rows, steps, summaries, errors. */
+const servedEvaluationJob = {
+  uuid: 'eval-1',
+  simulation_uuid: 'run-1',
+  current_status: 'COMPLETED',
+  evaluation: {
+    executive_summary: 'The agent handled the request clearly.',
+    improvements_summary: 'Confirm the caller’s request before closing.',
+    improvements: [
+      { tag: 'empathy', suggestions: ['Acknowledge the caller before offering options.'] },
+    ],
+    skills: [
+      {
+        tag: 'empathy',
+        grade_label: 'Proficient',
+        grade_color: '#2f9e44',
+        evaluations: [
+          {
+            verdict: 'correct',
+            question: 'Did the agent acknowledge the caller?',
+            answer: 'Yes, the agent greeted the caller and asked how to help.',
+            grade_label: 'Proficient',
+            grade_color: '#2f9e44',
+          },
+        ],
+      },
+    ],
+    steps: [
+      {
+        step_id: 'step-1',
+        title: 'Greet the caller',
+        summary: 'The agent greeted the caller and asked how to help.',
+        transcript: [
+          {
+            sender: 'npc',
+            receiver: 'agent',
+            text: 'Hello, I need help with my order.',
+            time: '2026-12-01T00:00:00Z',
+          },
+        ],
+      },
+    ],
+    errors: [],
+  },
+};
+
 function sequentialStubContext(
   handlers: Array<(url: string, method: string) => { status?: number; body?: unknown } | null>
 ): ToolContext {
@@ -146,7 +192,7 @@ describe('MCP tasks', () => {
       () => ({ body: { uuid: 'eval-1', current_status: 'PROCESSING' } }),
       () => ({ body: { uuid: 'eval-1', current_status: 'COMPLETED' } }),
       () => ({ body: { uuid: 'run-1', status: 'COMPLETED' } }),
-      () => ({ body: { overall_score: 0.91 } }),
+      () => ({ body: servedEvaluationJob }),
     ]);
 
     const started = await startEvaluateAgent(ctx, {
@@ -174,11 +220,13 @@ describe('MCP tasks', () => {
     const payload = payloadOf<{
       success: boolean;
       simulation_uuid: string;
-      evaluation: { overall_score: number };
+      evaluation: typeof servedEvaluationJob;
     }>(await store.getTaskResult(task.taskId));
     expect(payload.success).toBe(true);
     expect(payload.simulation_uuid).toBe('run-1');
-    expect(payload.evaluation.overall_score).toBe(0.91);
+    expect(payload.evaluation).toEqual(servedEvaluationJob);
+    expect(payload.evaluation.evaluation.skills[0]?.grade_label).toBe('Proficient');
+    expect(payload.evaluation.evaluation).not.toHaveProperty('overall_score');
   });
 
   it('surfaces a failed simulation run as a structured tool error', async () => {
@@ -226,7 +274,7 @@ describe('MCP tasks', () => {
         },
       }),
       () => ({ body: { uuid: 'eval-3', current_status: 'COMPLETED' } }),
-      () => ({ body: { overall_score: 0.5 } }),
+      () => ({ body: servedEvaluationJob }),
     ]);
 
     const started = await startEvaluateAgent(ctx, {
@@ -247,10 +295,11 @@ describe('MCP tasks', () => {
 
     const completed = await store.getTask(task.taskId);
     expect(completed?.status).toBe('completed');
-    const payload = payloadOf<{ evaluation: { overall_score: number } }>(
+    const payload = payloadOf<{ evaluation: typeof servedEvaluationJob }>(
       await store.getTaskResult(task.taskId)
     );
-    expect(payload.evaluation.overall_score).toBe(0.5);
+    expect(payload.evaluation).toEqual(servedEvaluationJob);
+    expect(payload.evaluation.evaluation.skills[0]?.grade_label).toBe('Proficient');
   });
 
   it('returns batch fields when batch generation completes', async () => {
@@ -303,7 +352,7 @@ describe('MCP tasks', () => {
       () => ({ body: { uuid: 'eval-5', current_status: 'PROCESSING' } }),
       () => ({ body: { uuid: 'eval-5', current_status: 'COMPLETED' } }),
       () => ({ body: { uuid: 'run-5', status: 'COMPLETED' } }),
-      () => ({ body: { overall_score: 0.77 } }),
+      () => ({ body: servedEvaluationJob }),
     ]);
 
     const task = await store.createTask({ ttl: 3_600_000, pollInterval: 100 }, 7, {
@@ -363,7 +412,7 @@ describe('MCP tasks', () => {
       () => ({ body: { uuid: 'run-7', status: 'COMPLETED' } }),
       () => ({ body: { evaluation_job_uuid: 'eval-7', job_uuid: 'eval-7' } }),
       () => ({ body: { uuid: 'eval-7', current_status: 'COMPLETED' } }),
-      () => ({ body: { overall_score: 0.66 } }),
+      () => ({ body: servedEvaluationJob }),
     ]);
 
     const started = await startEvaluateAgent(ctx, {
@@ -690,7 +739,7 @@ describe('MCP tasks', () => {
           });
         }
         if (method === 'GET' && url.includes('/simulations/evaluations/eval-once')) {
-          return new Response(JSON.stringify({ overall_score: 0.8 }), {
+          return new Response(JSON.stringify(servedEvaluationJob), {
             status: 200,
             headers: { 'content-type': 'application/json' },
           });

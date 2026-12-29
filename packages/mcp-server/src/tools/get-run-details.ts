@@ -7,7 +7,8 @@ const NAME = 'get_run_details';
 
 const DESCRIPTION =
   'Fetches the full details of a single simulation run by its uuid, including its status and the ' +
-  'evaluation results when they are available. Use after a run to inspect scores and outcome.';
+  'evaluation results when they are available. Use after a run to inspect skill grade_labels, ' +
+  'summaries, recommendations, and outcome.';
 
 const inputObject = z.object({
   simulation_uuid: z.string().describe('The run’s uuid.'),
