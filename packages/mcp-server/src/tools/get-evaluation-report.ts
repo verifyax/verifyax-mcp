@@ -10,7 +10,7 @@ const NAME = 'get_evaluation_report';
 
 const DESCRIPTION =
   'Fetches the evaluation report for a completed simulation run by its simulation uuid. Read-only. ' +
-  'Returns skill grade_labels, summaries, status, and recommendations as the platform provides them. ' +
+  'Returns each skill’s grade_label, summaries, and recommendations as the platform provides them. ' +
   'Does not include the dialogue transcript — use get_run_output for that. If the report is not ready ' +
   'yet, returns a structured error; wait and retry or check run status with get_run_details.';
 

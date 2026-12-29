@@ -13,8 +13,8 @@ const DESCRIPTION =
   'Runs an agent against a scenario and evaluates the result end to end. Typically takes 30s–30min; ' +
   'task-capable MCP clients receive a pollable task handle immediately, while others block until the ' +
   'evaluation completes. Give it an agent uuid and a scenario uuid; it previews cost, runs the ' +
-  'simulation, waits for it, and returns skill grade_labels, summaries, and recommendations. Optional ' +
-  'timeout_minutes (1–240) overrides the scenario default for this run.';
+  'simulation, waits for it, and returns the evaluation report with skill grade_labels, summaries, ' +
+  'and recommendations. Optional timeout_minutes (1–240) overrides the scenario default for this run.';
 
 // The full pipeline (run + evaluation) can take several minutes.
 const DEFAULT_POLL_TIMEOUT_MS = 600_000;
