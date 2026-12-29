@@ -215,7 +215,7 @@ The full v1.2 catalogue of 17 tools:
 | `evaluate_agent`          | Runs and evaluates an agent end to end; returns an MCP task or blocks.  | **tasks**    |
 | `list_recent_runs`        | Lists recent simulation runs, optionally filtered.                      | no           |
 | `get_run_details`         | Fetches a run plus its evaluation when available.                       | no           |
-| `get_evaluation_report`   | Fetches the evaluation report for a run (scores, no transcript).        | no           |
+| `get_evaluation_report`   | Fetches the evaluation report for a run (skill labels, no transcript).  | no           |
 | `get_run_output`          | Fetches run dialogue output with a default size cap.                    | no           |
 | `get_usage_summary`       | Summarizes usage events (counts by area, total USD spend).              | no           |
 | `preview_run_cost`        | Estimates the credit cost of a run before triggering it.                | no           |

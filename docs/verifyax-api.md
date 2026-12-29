@@ -270,19 +270,30 @@ GET /v1/simulations/evaluations/{evaluation_job_uuid}
 // evaluation_job_uuid from the run record's evaluation_jobs[].
 // Flat GetEvaluationResponse (no success envelope): evaluation_job_uuid, simulation_uuid,
 // current_status, evaluation { ... }, created_at, updated_at.
+// evaluation keeps the report fields: summaries (executive_summary, improvements_summary,
+// improvements), each skill with grade_label / grade_color and rows, steps with transcripts,
+// and errors.
 
 GET /v1/simulations/{simulation_uuid}/evaluation
 // Gateway reporting route — { success, data }. data.evaluation.skills[].grade_label is the
 // rubric label (Optimal, Proficient, Marginal, Substandard, Critical, or Incomplete).
-// Each skill's rows are on skills[].evaluations. A question row has verdict
-// (correct, partial, or incorrect), question, and answer. There is no numeric grade.
+// Each skill also has grade_color. Rows are on skills[].evaluations. A question row has
+// verdict (correct, partial, or incorrect), question, and answer. There is no numeric grade.
+// Public routes omit angles, dag_walkthrough, objective_satisfaction_trace, each turn's
+// reasoning, termination_outcome, and termination_reason.
 ```
 
 ### Structured run output (JSON)
 ```
 GET /v1/simulations/{simulation_uuid}/output
-// Parsed SimulationOutput / response.json document for a completed run (application/json).
-// Use this for programmatic transcript inspection; use /files for binary artifacts.
+// Allowlisted JSON for a completed run (application/json): id, name, outcome, reason,
+// started_at, completed_at, duration_seconds, total_messages, and history.entries[].
+// Each entry has index, transcript_index, timestamp, kind, and transcript_entry
+// (timestamp, from_agent, to_agent, content, files). files entries have name, key,
+// mime_type, and size_bytes. Messages to or from the engine (system) are omitted.
+// The response does not include input, usage, objective_progress, run_state, engine
+// events, or agent I/O records.
+// Use this for programmatic conversation inspection; use /files for binary artifacts.
 ```
 
 ### Download run artifacts (binary)
@@ -508,7 +519,7 @@ Recommendation is the Workbench's own pipeline (embeddings + LLM, capped at 20);
 7. **Trigger run** — `POST /v1/engine/simulate/scenario` with `evaluate_on_complete: true` → store `simulation_uuid`
 8. **Poll run** — `GET /v1/simulations/{simulation_uuid}` every 15s until `COMPLETED`
 9. **Fetch evaluation** — `GET /v1/simulations/{simulation_uuid}/evaluation` (gateway `{ success, data }`) or `GET /v1/simulations/evaluations/{evaluation_job_uuid}` (flat). Read `skills[].grade_label`. Question rows are `skills[].evaluations[].verdict`.
-10. **Fetch output** (optional) — `GET /v1/simulations/{simulation_uuid}/output` for JSON transcript payload
+10. **Fetch output** (optional) — `GET /v1/simulations/{simulation_uuid}/output` for the served conversation in `history.entries`
 11. **Download artifacts** (optional) — `GET /v1/simulations/{simulation_uuid}/files?path=files/...` (binary; raw HTTP)
 12. **Track spend** — `GET /v1/usage/events?simulation_uuid=...`
 
