@@ -12,8 +12,24 @@ dropped the score-shortcut endpoints that upstream issue #3095 flagged as wrongl
 SDK helpers built on them are removed. A follow-up pass then reconciled four SDK-vs-spec drifts
 exposed by the sync, each verified against the live API first.
 
+Public evaluation and run-output routes now return the allowlisted report and conversation
+(verification#7842). Tool copy talks about skill labels. The SDK OpenAPI mirror is unchanged until
+the published spec matches that contract.
+
 ### Breaking
 
+- **Public evaluation and run output are allowlisted.** `GET /simulations/{id}/evaluation`,
+  `GET /simulations/evaluations/{job}`, and `GET /simulations/{id}/output` now return only the
+  report and conversation the platform serves to a workspace API key. Evaluation keeps skill
+  `grade_label` / `grade_color`, rows, steps with transcripts, summaries, and errors, and omits
+  `angles`, `dag_walkthrough`, `objective_satisfaction_trace`, turn `reasoning`,
+  `termination_outcome`, and `termination_reason`. Run output is `id`, `name`, `outcome`, `reason`,
+  timing, `total_messages`, and `history.entries[]` (`index`, `transcript_index`, `timestamp`,
+  `kind`, `transcript_entry`); it no longer includes `input`, `usage`, engine events, agent I/O, or
+  `system` messages. `get_run_output` now excerpts `history.entries` by turn (legacy
+  `messages` / `rounds[].messages` still work during rollout). Tool copy for `evaluate_agent`,
+  `get_run_details`, `get_evaluation_report`, and `get_run_output` talks about skill labels and the
+  served conversation.
 - **Removed `simulations.getEvaluationScores()` and `simulations.getScores()`** from `@verifyax/sdk`,
   along with the `EvaluationScores`, `SimulationScoreEnvelope`, and `BatchSimulationScoresEnvelope`
   types. Their endpoints (`GET /simulations/{id}/evaluation/scores` and batch `GET /simulations/scores`)

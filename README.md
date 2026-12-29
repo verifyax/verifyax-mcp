@@ -53,7 +53,7 @@ With the VerifyAX MCP Server, you can:
 
 - **Register and test agents** (A2A or API) and confirm connectivity before evaluation.
 - **Generate scenarios** from skill tags and wait for completion in one tool call.
-- **Run evaluations** and read scores, transcripts, and credit usage without manual polling.
+- **Run evaluations** and read skill labels, transcripts, and credit usage without manual polling.
 
 It complements (does not replace) the [`verifyax-api` skill](https://github.com/verifyax/verifyax-plugins-claude):
 the skill is for developers writing code; the MCP server is for conversational workflows.
@@ -299,7 +299,7 @@ Once connected, describe tasks in natural language — the client picks the tool
 
 ### Evaluation
 
-- **Run eval**: _"Evaluate agent X against scenario Y and summarize the scores."_
+- **Run eval**: _"Evaluate agent X against scenario Y and summarize the skill labels."_
 - **Review history**: _"Show details for my most recent simulation run."_
 
 ### Usage and cost

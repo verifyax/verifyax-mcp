@@ -10,11 +10,11 @@ const DEFAULT_MAX_CHARS = 12_000;
 const HARD_MAX_CHARS = 32_000;
 
 const DESCRIPTION =
-  'Fetches the served conversation for a simulation run by its uuid. Read-only. Returns run ' +
-  'metadata and conversation turns, truncated to a default cap of 12000 characters so a full run ' +
-  'does not overflow context; optional max_chars overrides the cap (up to 32000). When truncated, ' +
-  'reports the omitted later turns. Use get_evaluation_report for the evaluation without the ' +
-  'conversation.';
+  'Fetches the served conversation for a simulation run by its uuid. Read-only. Returns the run’s ' +
+  'outcome, timing, and history.entries turns, excerpted to a default cap of 12000 characters so a ' +
+  'full run does not overflow context; optional max_chars overrides the cap (up to 32000). Reports ' +
+  'truncated, turns_included, and turns_omitted when turns are left out. Use get_evaluation_report ' +
+  'for skill grade_labels without the conversation.';
 
 const inputObject = z.object({
   simulation_uuid: z.string().describe('The simulation run’s uuid.'),
