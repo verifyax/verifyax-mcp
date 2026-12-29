@@ -155,9 +155,9 @@ function flattenLegacyMessages(output: RunOutput): unknown[] | null {
         flat.push(...round.messages.filter((message) => !isSystemLegacyMessage(message)));
       }
     }
-    if (flat.length > 0) {
-      return flat;
-    }
+    // Keep an empty conversation when every round message was filtered, so the
+    // raw payload (system turns, input, usage, traces) is not returned.
+    return flat;
   }
 
   return null;
@@ -223,11 +223,46 @@ function excerptConversation(conversation: Conversation, maxChars: number): Exce
     included.push(turn);
   }
 
+  const output = wrapConversation(conversation, included);
+  if (JSON.stringify(output, null, 2).length > maxChars) {
+    return null;
+  }
+
   return {
-    output: wrapConversation(conversation, included),
+    output,
     truncated: false,
     turns_included: included.length,
     turns_omitted: 0,
+  };
+}
+
+function serializedLength(value: unknown): number {
+  return JSON.stringify(value, null, 2).length;
+}
+
+function cappedConversationResult(
+  conversation: Conversation,
+  turns: unknown[],
+  maxChars: number,
+  turnsOmitted: number
+): Record<string, unknown> {
+  const output = wrapConversation(conversation, turns);
+  if (serializedLength(output) <= maxChars) {
+    return conversationResult(
+      {
+        output,
+        truncated: turnsOmitted > 0,
+        turns_included: turns.length,
+        turns_omitted: turnsOmitted,
+      },
+      maxChars
+    );
+  }
+
+  return {
+    ...jsonTruncationResult(output, maxChars),
+    turns_included: turns.length,
+    turns_omitted: turnsOmitted,
   };
 }
 
@@ -277,21 +312,18 @@ export function shapeRunOutput(output: RunOutput, maxChars: number): Record<stri
       return conversationResult(excerpted, maxChars);
     }
 
-    // A single remaining turn does not fit. For the served history shape, keep
-    // metadata and report every turn omitted instead of cutting pretty JSON.
+    // A single remaining turn does not fit, or the remaining conversation
+    // object itself exceeds max_chars. Keep the allowlisted shape and enforce
+    // the cap; never fall back to the raw run payload.
     if (conversation.kind === 'history') {
-      return conversationResult(
-        {
-          output: wrapConversation(conversation, []),
-          truncated: true,
-          turns_included: 0,
-          turns_omitted: conversation.turns.length,
-        },
-        maxChars
-      );
+      return cappedConversationResult(conversation, [], maxChars, conversation.turns.length);
     }
 
-    return jsonTruncationResult(wrapConversation(conversation, conversation.turns), maxChars);
+    return {
+      ...jsonTruncationResult(wrapConversation(conversation, conversation.turns), maxChars),
+      turns_included: 0,
+      turns_omitted: conversation.turns.length,
+    };
   }
 
   return jsonTruncationResult(output, maxChars);

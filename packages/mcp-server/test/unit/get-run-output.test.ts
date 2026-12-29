@@ -23,6 +23,10 @@ function historyEntry(
   };
 }
 
+function serializedOutputLength(output: unknown): number {
+  return typeof output === 'string' ? output.length : JSON.stringify(output, null, 2).length;
+}
+
 function servedOutput(
   entries: Record<string, unknown>[],
   extra: Record<string, unknown> = {}
@@ -179,6 +183,78 @@ describe('shapeRunOutput', () => {
     );
     expect(shaped.truncated).toBe(false);
     expect(shaped.turns_included).toBe(2);
+  });
+
+  it('keeps history metadata within max_chars when no turn fits', () => {
+    const shaped = shapeRunOutput(
+      servedOutput([historyEntry(0, 'x'.repeat(500))], {
+        name: 'N'.repeat(400),
+        reason: 'R'.repeat(400),
+      }),
+      80
+    );
+
+    expect(shaped.truncated).toBe(true);
+    expect(shaped.turns_included).toBe(0);
+    expect(shaped.turns_omitted).toBe(1);
+    expect(serializedOutputLength(shaped.simulation_output)).toBeLessThanOrEqual(80);
+    expect(String(shaped.simulation_output)).not.toContain('x'.repeat(20));
+  });
+
+  it('marks an oversized empty history conversation as truncated', () => {
+    const shaped = shapeRunOutput(
+      servedOutput([], {
+        name: 'N'.repeat(400),
+        reason: 'R'.repeat(400),
+      }),
+      80
+    );
+
+    expect(shaped.truncated).toBe(true);
+    expect(serializedOutputLength(shaped.simulation_output)).toBeLessThanOrEqual(80);
+  });
+
+  it('returns history metadata when the first turn does not fit but metadata does', () => {
+    const shaped = shapeRunOutput(servedOutput([historyEntry(0, 'x'.repeat(500))]), 400);
+
+    expect(shaped.truncated).toBe(true);
+    expect(shaped.turns_included).toBe(0);
+    expect(shaped.turns_omitted).toBe(1);
+    expect(shaped.simulation_output).toMatchObject({
+      id: 'run-history',
+      history: { entries: [] },
+    });
+    expect(serializedOutputLength(shaped.simulation_output)).toBeLessThanOrEqual(400);
+  });
+
+  it('does not leak raw output when rounds contain only system messages', () => {
+    const shaped = shapeRunOutput(
+      {
+        input: { prompt: 'hidden' },
+        usage: { tokens: 9 },
+        traces: [{ event: 'engine' }],
+        rounds: [
+          {
+            messages: [
+              {
+                role: 'system',
+                content: 'secret-system',
+                from_agent: 'system',
+                to_agent: 'agent',
+              },
+            ],
+          },
+        ],
+      },
+      12_000
+    );
+
+    const serialized = JSON.stringify(shaped.simulation_output);
+    expect(shaped.turns_included).toBe(0);
+    expect(serialized).not.toContain('secret-system');
+    expect(serialized).not.toContain('hidden');
+    expect(serialized).not.toContain('tokens');
+    expect(serialized).not.toContain('engine');
   });
 });
 
