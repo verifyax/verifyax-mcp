@@ -101,13 +101,13 @@ advance, so Claude can suggest deleting the runs first.
 > Runs an agent against a scenario and evaluates the result end to end. Typically takes 30s–30min;
 > task-capable MCP clients receive a pollable task handle immediately, while others block until the
 > evaluation completes. Give it an agent uuid and a scenario uuid; it previews cost, runs the
-> simulation, waits for it, and returns the evaluation scores. Optional timeout_minutes (1–240)
-> overrides the scenario default for this run.
+> simulation, waits for it, and returns the evaluation report with skill grade_labels, summaries,
+> and recommendations. Optional timeout_minutes (1–240) overrides the scenario default for this run.
 
 **Rationale.** This is the marquee tool. "end to end" + the explicit step list ("previews cost,
-runs … waits … returns scores") tells Claude one call does the whole pipeline — so it won't try to
-orchestrate simulate/evaluate separately. The duration and task notes manage latency expectations
-for both blocking and polling clients.
+runs … waits … returns the evaluation report") tells Claude one call does the whole pipeline — so
+it won't try to orchestrate simulate/evaluate separately. The duration and task notes manage
+latency expectations for both blocking and polling clients.
 
 ## list_recent_runs
 
@@ -118,7 +118,8 @@ for both blocking and polling clients.
 ## get_run_details
 
 > Fetches the full details of a single simulation run by its uuid, including its status and the
-> evaluation results when they are available. Use after a run to inspect scores and outcome.
+> evaluation results when they are available. Use after a run to inspect skill grade_labels and
+> outcome.
 
 **Rationale.** "when they are available" sets the expectation that evaluation may be absent for an
 in-progress run, so a null evaluation isn't read as an error.
@@ -126,22 +127,23 @@ in-progress run, so a null evaluation isn't read as an error.
 ## get_evaluation_report
 
 > Fetches the evaluation report for a completed simulation run by its simulation uuid. Read-only.
-> Returns overall score, per-tag scores, status, and recommendations as the platform provides
-> them. Does not include the dialogue transcript — use get_run_output for that. If the report is
-> not ready yet, returns a structured error; wait and retry or check run status with get_run_details.
+> Returns each skill’s grade_label, summaries, and recommendations as the platform provides them.
+> Does not include the dialogue transcript — use get_run_output for that. If the report is not
+> ready yet, returns a structured error; wait and retry or check run status with get_run_details.
 
-**Rationale.** Stable report shape for dashboards; distinct from get_run_details (job-based
-getEvaluation) and from transcript fetch.
+**Rationale.** Stable report shape for dashboards: skill grade_labels, summaries, and
+recommendations. Distinct from get_run_details (job-based getEvaluation) and from transcript fetch.
 
 ## get_run_output
 
-> Fetches the structured dialogue output for a simulation run by its uuid. Read-only. Returns the
-> transcript or scenario output JSON, truncated to a default cap of 12000 characters so a full run
-> does not overflow context; optional max_chars overrides the cap (up to 32000). States clearly what
-> was omitted when truncated. Use get_evaluation_report for scores without the transcript.
+> Fetches the served conversation for a simulation run by its uuid. Read-only. Returns the run’s
+> outcome, timing, and history.entries turns, excerpted to a default cap of 12000 characters so a
+> full run does not overflow context; optional max_chars overrides the cap (up to 32000). Reports
+> truncated, turns_included, and turns_omitted when turns are left out. Use get_evaluation_report
+> for skill grade_labels without the conversation.
 
-**Rationale.** Score explanations need dialogue; keeps tool selection unambiguous vs report-only
-tools.
+**Rationale.** Label explanations need the served conversation; keeps tool selection unambiguous
+vs report-only tools. The cap and omitted-turn counts keep a long run from overflowing context.
 
 ## get_usage_summary
 
