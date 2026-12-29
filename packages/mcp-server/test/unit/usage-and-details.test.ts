@@ -125,21 +125,70 @@ describe('get_usage_summary', () => {
   });
 });
 
+/** Public evaluation job payload: report fields, skill labels, rows, steps, summaries, errors. */
+const servedEvaluationJob = {
+  uuid: 'eval-1',
+  simulation_uuid: 'r1',
+  current_status: 'COMPLETED',
+  evaluation: {
+    executive_summary: 'The agent handled the request clearly.',
+    improvements_summary: 'Confirm the caller’s request before closing.',
+    improvements: [
+      { tag: 'empathy', suggestions: ['Acknowledge the caller before offering options.'] },
+    ],
+    skills: [
+      {
+        tag: 'empathy',
+        grade_label: 'Proficient',
+        grade_color: '#2f9e44',
+        evaluations: [
+          {
+            verdict: 'correct',
+            question: 'Did the agent acknowledge the caller?',
+            answer: 'Yes, the agent greeted the caller and asked how to help.',
+            grade_label: 'Proficient',
+            grade_color: '#2f9e44',
+          },
+        ],
+      },
+    ],
+    steps: [
+      {
+        step_id: 'step-1',
+        title: 'Greet the caller',
+        summary: 'The agent greeted the caller and asked how to help.',
+        transcript: [
+          {
+            sender: 'npc',
+            receiver: 'agent',
+            text: 'Hello, I need help with my order.',
+            time: '2026-12-01T00:00:00Z',
+          },
+        ],
+      },
+    ],
+    errors: [],
+  },
+};
+
 describe('get_run_details', () => {
   it('includes the evaluation when an evaluation job exists', async () => {
     const { ctx } = stubContext([
-      { method: 'GET', match: '/simulations/evaluations/', body: { overall_score: 0.9 } },
+      { method: 'GET', match: '/simulations/evaluations/', body: servedEvaluationJob },
       {
         method: 'GET',
         match: '/simulations/r1',
         body: { uuid: 'r1', status: 'COMPLETED', evaluation_job_uuid: 'eval-1' },
       },
     ]);
-    const payload = payloadOf<{ status: string; evaluation: { overall_score: number } | null }>(
-      await createGetRunDetailsHandler(ctx)({ simulation_uuid: 'r1' })
-    );
+    const payload = payloadOf<{
+      status: string;
+      evaluation: typeof servedEvaluationJob | null;
+    }>(await createGetRunDetailsHandler(ctx)({ simulation_uuid: 'r1' }));
     expect(payload.status).toBe('COMPLETED');
-    expect(payload.evaluation?.overall_score).toBe(0.9);
+    expect(payload.evaluation).toEqual(servedEvaluationJob);
+    expect(payload.evaluation?.evaluation.skills[0]?.grade_label).toBe('Proficient');
+    expect(payload.evaluation?.evaluation).not.toHaveProperty('overall_score');
   });
 
   it('returns null evaluation when none is queued', async () => {
@@ -176,7 +225,7 @@ describe('get_run_details', () => {
 
   it('resolves the evaluation from evaluation_jobs[] when the scalar is absent', async () => {
     const { ctx } = stubContext([
-      { method: 'GET', match: '/simulations/evaluations/', body: { overall_score: 0.77 } },
+      { method: 'GET', match: '/simulations/evaluations/', body: servedEvaluationJob },
       {
         method: 'GET',
         match: '/simulations/r7',
@@ -185,9 +234,10 @@ describe('get_run_details', () => {
     ]);
     const payload = payloadOf<{
       run: { evaluation_job_uuid: string | null };
-      evaluation: { overall_score: number } | null;
+      evaluation: typeof servedEvaluationJob | null;
     }>(await createGetRunDetailsHandler(ctx)({ simulation_uuid: 'r7' }));
-    expect(payload.evaluation?.overall_score).toBe(0.77);
+    expect(payload.evaluation).toEqual(servedEvaluationJob);
+    expect(payload.evaluation?.evaluation.skills[0]?.grade_label).toBe('Proficient');
     // The projection must reflect the job resolved from evaluation_jobs[], not null.
     expect(payload.run.evaluation_job_uuid).toBe('e2');
   });

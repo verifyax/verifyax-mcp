@@ -2,6 +2,47 @@ import { describe, expect, it } from 'vitest';
 import { createGetEvaluationReportHandler } from '../../src/tools/get-evaluation-report.js';
 import { payloadOf, stubContext } from './helpers.js';
 
+/** Public evaluation document: skill labels, rows, steps with transcripts, summaries, errors. */
+const servedEvaluationDocument = {
+  executive_summary: 'The agent handled the request clearly.',
+  improvements_summary: 'Confirm the caller’s request before closing.',
+  improvements: [
+    { tag: 'empathy', suggestions: ['Acknowledge the caller before offering options.'] },
+  ],
+  skills: [
+    {
+      tag: 'empathy',
+      grade_label: 'Proficient',
+      grade_color: '#2f9e44',
+      evaluations: [
+        {
+          verdict: 'correct',
+          question: 'Did the agent acknowledge the caller?',
+          answer: 'Yes, the agent greeted the caller and asked how to help.',
+          grade_label: 'Proficient',
+          grade_color: '#2f9e44',
+        },
+      ],
+    },
+  ],
+  steps: [
+    {
+      step_id: 'step-1',
+      title: 'Greet the caller',
+      summary: 'The agent greeted the caller and asked how to help.',
+      transcript: [
+        {
+          sender: 'npc',
+          receiver: 'agent',
+          text: 'Hello, I need help with my order.',
+          time: '2026-12-01T00:00:00Z',
+        },
+      ],
+    },
+  ],
+  errors: [],
+};
+
 describe('get_evaluation_report', () => {
   it('returns the unwrapped evaluation report payload', async () => {
     const { ctx } = stubContext([
@@ -14,7 +55,7 @@ describe('get_evaluation_report', () => {
             uuid: 'eval-1',
             simulation_uuid: 'run-1',
             current_status: 'COMPLETED',
-            evaluation: { overall_score: 0.82, per_tag_scores: { empathy: 0.9 } },
+            evaluation: servedEvaluationDocument,
             user_uuid: 'user-hidden',
           },
         },
@@ -24,14 +65,16 @@ describe('get_evaluation_report', () => {
       success: boolean;
       report: {
         current_status: string;
-        evaluation: { overall_score: number };
+        evaluation: typeof servedEvaluationDocument;
         user_uuid?: string;
       };
     }>(await createGetEvaluationReportHandler(ctx)({ simulation_uuid: 'run-1' }));
 
     expect(payload.success).toBe(true);
     expect(payload.report.current_status).toBe('COMPLETED');
-    expect(payload.report.evaluation?.overall_score).toBe(0.82);
+    expect(payload.report.evaluation).toEqual(servedEvaluationDocument);
+    expect(payload.report.evaluation.skills[0]?.grade_label).toBe('Proficient');
+    expect(payload.report.evaluation).not.toHaveProperty('overall_score');
     expect(payload.report.user_uuid).toBeUndefined();
   });
 
