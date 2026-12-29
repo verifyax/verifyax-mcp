@@ -2,7 +2,143 @@ import { describe, expect, it } from 'vitest';
 import { createGetRunOutputHandler, shapeRunOutput } from '../../src/tools/get-run-output.js';
 import { payloadOf, stubContext } from './helpers.js';
 
+function historyEntry(
+  index: number,
+  content: string,
+  fromAgent = 'npc',
+  toAgent = 'agent'
+): Record<string, unknown> {
+  return {
+    index,
+    transcript_index: index,
+    timestamp: `2026-12-29T00:00:0${String(index)}Z`,
+    kind: 'message',
+    transcript_entry: {
+      timestamp: `2026-12-29T00:00:0${String(index)}Z`,
+      from_agent: fromAgent,
+      to_agent: toAgent,
+      content,
+      files: [],
+    },
+  };
+}
+
+function servedOutput(
+  entries: Record<string, unknown>[],
+  extra: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    id: 'run-history',
+    name: 'Support interview',
+    outcome: 'COMPLETED',
+    reason: null,
+    started_at: '2026-12-29T00:00:00Z',
+    completed_at: '2026-12-29T00:01:00Z',
+    duration_seconds: 60,
+    total_messages: entries.length,
+    history: { entries },
+    ...extra,
+  };
+}
+
 describe('shapeRunOutput', () => {
+  it('returns a short history.entries conversation with served metadata', () => {
+    const shaped = shapeRunOutput(
+      servedOutput([historyEntry(0, 'hello'), historyEntry(1, 'hi there', 'agent', 'npc')]),
+      12_000
+    );
+
+    expect(shaped.truncated).toBe(false);
+    expect(shaped.turns_included).toBe(2);
+    expect(shaped.turns_omitted).toBe(0);
+    expect(shaped.simulation_output).toMatchObject({
+      id: 'run-history',
+      name: 'Support interview',
+      outcome: 'COMPLETED',
+      total_messages: 2,
+      history: {
+        entries: [
+          { index: 0, transcript_entry: { content: 'hello', from_agent: 'npc' } },
+          { index: 1, transcript_entry: { content: 'hi there', from_agent: 'agent' } },
+        ],
+      },
+    });
+  });
+
+  it('excerpts a long history.entries conversation by turn and reports omitted turns', () => {
+    const entries = Array.from({ length: 40 }, (_, i) =>
+      historyEntry(i, `turn-${String(i)}-${'x'.repeat(200)}`)
+    );
+    const shaped = shapeRunOutput(servedOutput(entries), 2_500);
+
+    expect(shaped.truncated).toBe(true);
+    expect(shaped.turns_included).toBeGreaterThan(0);
+    expect(shaped.turns_omitted).toBeGreaterThan(0);
+    expect((shaped.turns_included as number) + (shaped.turns_omitted as number)).toBe(40);
+    expect(shaped.truncation_note).toContain('later conversation');
+    expect(shaped.truncation_note).toContain(String(shaped.turns_omitted));
+
+    const output = shaped.simulation_output as {
+      id: string;
+      history: { entries: unknown[] };
+    };
+    expect(output.id).toBe('run-history');
+    expect(output.history.entries).toHaveLength(shaped.turns_included as number);
+  });
+
+  it('prefers history.entries over a legacy messages payload', () => {
+    const shaped = shapeRunOutput(
+      servedOutput([historyEntry(0, 'from history')], {
+        messages: [{ role: 'user', content: 'from messages' }],
+      }),
+      12_000
+    );
+
+    expect(shaped.turns_included).toBe(1);
+    expect(JSON.stringify(shaped.simulation_output)).toContain('from history');
+    expect(JSON.stringify(shaped.simulation_output)).not.toContain('from messages');
+  });
+
+  it('drops system messages, traces, and engine I/O from a history payload', () => {
+    const shaped = shapeRunOutput(
+      servedOutput(
+        [
+          historyEntry(0, 'prompt', 'system', 'agent'),
+          historyEntry(1, 'hello'),
+          {
+            ...historyEntry(2, 'secret'),
+            transcript_entry: {
+              timestamp: '2026-12-29T00:00:02Z',
+              from_agent: 'npc',
+              to_agent: 'agent',
+              content: 'secret',
+              files: [],
+              engine_io: { raw: true },
+            },
+            judge_votes: [{ score: 1 }],
+          },
+        ],
+        {
+          traces: [{ event: 'engine' }],
+          usage: { tokens: 99 },
+          input: { prompt: 'hidden' },
+        }
+      ),
+      12_000
+    );
+
+    const serialized = JSON.stringify(shaped.simulation_output);
+    expect(shaped.turns_included).toBe(2);
+    expect(serialized).toContain('hello');
+    expect(serialized).toContain('secret');
+    expect(serialized).not.toContain('prompt');
+    expect(serialized).not.toContain('engine_io');
+    expect(serialized).not.toContain('judge_votes');
+    expect(serialized).not.toContain('traces');
+    expect(serialized).not.toContain('usage');
+    expect(serialized).not.toContain('hidden');
+  });
+
   it('returns full output when under the default cap', () => {
     const shaped = shapeRunOutput({ messages: [{ role: 'user', content: 'hi' }] }, 12_000);
     expect(shaped.truncated).toBe(false);
@@ -20,6 +156,7 @@ describe('shapeRunOutput', () => {
     expect(shaped.turns_included).toBeGreaterThan(0);
     expect(shaped.turns_omitted).toBeGreaterThan(0);
     expect((shaped.turns_included as number) + (shaped.turns_omitted as number)).toBe(50);
+    expect(shaped.truncation_note).toContain('later conversation');
   });
 
   it('truncates non-message JSON with omitted_chars', () => {
@@ -46,6 +183,29 @@ describe('shapeRunOutput', () => {
 });
 
 describe('get_run_output', () => {
+  it('fetches a history.entries conversation with the default max_chars cap', async () => {
+    const { ctx } = stubContext([
+      {
+        method: 'GET',
+        match: '/simulations/run-history/output',
+        body: servedOutput([historyEntry(0, 'hello')]),
+      },
+    ]);
+    const payload = payloadOf<{
+      success: boolean;
+      max_chars: number;
+      truncated: boolean;
+      turns_included: number;
+      simulation_output: { history: { entries: unknown[] } };
+    }>(await createGetRunOutputHandler(ctx)({ simulation_uuid: 'run-history' }));
+
+    expect(payload.success).toBe(true);
+    expect(payload.max_chars).toBe(12_000);
+    expect(payload.truncated).toBe(false);
+    expect(payload.turns_included).toBe(1);
+    expect(payload.simulation_output.history.entries).toHaveLength(1);
+  });
+
   it('fetches output with default max_chars cap', async () => {
     const { ctx } = stubContext([
       {
