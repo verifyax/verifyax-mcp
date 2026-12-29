@@ -10,10 +10,11 @@ const DEFAULT_MAX_CHARS = 12_000;
 const HARD_MAX_CHARS = 32_000;
 
 const DESCRIPTION =
-  'Fetches the structured dialogue output for a simulation run by its uuid. Read-only. Returns the ' +
-  'transcript or scenario output JSON, truncated to a default cap of 12000 characters so a full run ' +
-  'does not overflow context; optional max_chars overrides the cap (up to 32000). States clearly what ' +
-  'was omitted when truncated. Use get_evaluation_report for scores without the transcript.';
+  'Fetches the served conversation for a simulation run by its uuid. Read-only. Returns run ' +
+  'metadata and conversation turns, truncated to a default cap of 12000 characters so a full run ' +
+  'does not overflow context; optional max_chars overrides the cap (up to 32000). When truncated, ' +
+  'reports the omitted later turns. Use get_evaluation_report for the evaluation without the ' +
+  'conversation.';
 
 const inputObject = z.object({
   simulation_uuid: z.string().describe('The simulation run’s uuid.'),
@@ -30,30 +31,128 @@ const inputObject = z.object({
 type Input = z.infer<typeof inputObject>;
 const inputSchema = inputObject.shape;
 
-function isMessageLike(value: unknown): value is Record<string, unknown> {
+const RUN_METADATA_KEYS = [
+  'id',
+  'name',
+  'outcome',
+  'reason',
+  'started_at',
+  'completed_at',
+  'duration_seconds',
+  'total_messages',
+] as const;
+
+const HISTORY_ENTRY_KEYS = ['index', 'transcript_index', 'timestamp', 'kind'] as const;
+
+const TRANSCRIPT_ENTRY_KEYS = ['timestamp', 'from_agent', 'to_agent', 'content', 'files'] as const;
+
+const SYSTEM_PARTICIPANT = 'system';
+
+type ConversationKind = 'history' | 'legacy';
+
+interface Conversation {
+  kind: ConversationKind;
+  turns: unknown[];
+  metadata: Record<string, unknown>;
+}
+
+interface Excerpt {
+  output: unknown;
+  truncated: boolean;
+  turns_included: number;
+  turns_omitted: number;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function flattenMessages(output: RunOutput): unknown[] | null {
+function isSystemParticipant(value: unknown): boolean {
+  return typeof value === 'string' && value.toLowerCase() === SYSTEM_PARTICIPANT;
+}
+
+function pickKeys(
+  source: Record<string, unknown>,
+  keys: readonly string[]
+): Record<string, unknown> {
+  const picked: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (key in source) {
+      picked[key] = source[key];
+    }
+  }
+  return picked;
+}
+
+function isSystemHistoryEntry(entry: unknown): boolean {
+  if (!isRecord(entry)) {
+    return false;
+  }
+  const transcript = entry.transcript_entry;
+  if (!isRecord(transcript)) {
+    return false;
+  }
+  return (
+    transcript.metadata === true ||
+    isSystemParticipant(transcript.from_agent) ||
+    isSystemParticipant(transcript.to_agent)
+  );
+}
+
+function isSystemLegacyMessage(message: unknown): boolean {
+  if (!isRecord(message)) {
+    return false;
+  }
+  return (
+    message.role === SYSTEM_PARTICIPANT ||
+    isSystemParticipant(message.from_agent) ||
+    isSystemParticipant(message.to_agent) ||
+    isSystemParticipant(message.sender) ||
+    isSystemParticipant(message.receiver)
+  );
+}
+
+function pickHistoryEntry(entry: unknown): unknown {
+  if (!isRecord(entry)) {
+    return entry;
+  }
+  const picked = pickKeys(entry, HISTORY_ENTRY_KEYS);
+  if (isRecord(entry.transcript_entry)) {
+    picked.transcript_entry = pickKeys(entry.transcript_entry, TRANSCRIPT_ENTRY_KEYS);
+  }
+  return picked;
+}
+
+function historyEntries(output: RunOutput): unknown[] | null {
+  if (!isRecord(output) || !isRecord(output.history) || !Array.isArray(output.history.entries)) {
+    return null;
+  }
+  return output.history.entries
+    .filter((entry) => !isSystemHistoryEntry(entry))
+    .map((entry) => pickHistoryEntry(entry));
+}
+
+function flattenLegacyMessages(output: RunOutput): unknown[] | null {
   if (Array.isArray(output)) {
-    if (output.length === 0 || output.every(isMessageLike)) {
-      return output;
+    if (output.length === 0 || output.every(isRecord)) {
+      return output.filter((message) => !isSystemLegacyMessage(message));
     }
     return null;
   }
 
-  if (Array.isArray(output.messages) && output.messages.every(isMessageLike)) {
-    return output.messages;
+  if (!isRecord(output)) {
+    return null;
+  }
+
+  if (Array.isArray(output.messages) && output.messages.every(isRecord)) {
+    return output.messages.filter((message) => !isSystemLegacyMessage(message));
   }
 
   if (Array.isArray(output.rounds)) {
     const flat: unknown[] = [];
     for (const round of output.rounds) {
-      if (round !== null && typeof round === 'object' && !Array.isArray(round)) {
-        const msgs = (round as Record<string, unknown>).messages;
-        if (Array.isArray(msgs)) {
-          flat.push(...msgs);
-        }
+      if (isRecord(round) && Array.isArray(round.messages)) {
+        flat.push(...round.messages.filter((message) => !isSystemLegacyMessage(message)));
       }
     }
     if (flat.length > 0) {
@@ -64,102 +163,138 @@ function flattenMessages(output: RunOutput): unknown[] | null {
   return null;
 }
 
-function truncateMessageList(
-  messages: unknown[],
-  maxChars: number
-): {
-  output: unknown;
-  truncated: boolean;
-  turns_included: number;
-  turns_omitted: number;
-  omitted_chars?: number;
-} | null {
-  const wrapper = { messages };
-  const full = JSON.stringify(wrapper, null, 2);
+function pickConversation(output: RunOutput): Conversation | null {
+  const entries = historyEntries(output);
+  if (entries !== null) {
+    return {
+      kind: 'history',
+      turns: entries,
+      metadata: isRecord(output) ? pickKeys(output, RUN_METADATA_KEYS) : {},
+    };
+  }
+
+  const messages = flattenLegacyMessages(output);
+  if (messages !== null) {
+    return { kind: 'legacy', turns: messages, metadata: {} };
+  }
+
+  return null;
+}
+
+function wrapConversation(conversation: Conversation, turns: unknown[]): unknown {
+  switch (conversation.kind) {
+    case 'history':
+      return { ...conversation.metadata, history: { entries: turns } };
+    case 'legacy':
+      return { messages: turns };
+    default: {
+      const exhaustive: never = conversation.kind;
+      return exhaustive;
+    }
+  }
+}
+
+function excerptConversation(conversation: Conversation, maxChars: number): Excerpt | null {
+  const fullOutput = wrapConversation(conversation, conversation.turns);
+  const full = JSON.stringify(fullOutput, null, 2);
   if (full.length <= maxChars) {
     return {
-      output: wrapper,
+      output: fullOutput,
       truncated: false,
-      turns_included: messages.length,
+      turns_included: conversation.turns.length,
       turns_omitted: 0,
     };
   }
 
   const included: unknown[] = [];
-  for (let i = 0; i < messages.length; i += 1) {
-    const candidate = { messages: [...included, messages[i]] };
-    const serialized = JSON.stringify(candidate, null, 2);
-    if (serialized.length > maxChars) {
+  for (const turn of conversation.turns) {
+    const candidate = wrapConversation(conversation, [...included, turn]);
+    if (JSON.stringify(candidate, null, 2).length > maxChars) {
       if (included.length === 0) {
         return null;
       }
       return {
-        output: { messages: included },
+        output: wrapConversation(conversation, included),
         truncated: true,
         turns_included: included.length,
-        turns_omitted: messages.length - included.length,
+        turns_omitted: conversation.turns.length - included.length,
       };
     }
-    included.push(messages[i]);
+    included.push(turn);
   }
 
   return {
-    output: { messages: included },
+    output: wrapConversation(conversation, included),
     truncated: false,
     turns_included: included.length,
     turns_omitted: 0,
   };
 }
 
-function truncateJsonOutput(
-  output: RunOutput,
-  maxChars: number
-): {
-  output: unknown;
-  truncated: boolean;
-  omitted_chars: number;
-} {
+function omittedTurnsNote(turnsOmitted: number): string {
+  const noun = turnsOmitted === 1 ? 'turn' : 'turns';
+  return (
+    `Omitted ${String(turnsOmitted)} later conversation ${noun}. ` +
+    'Call again with a higher max_chars (up to 32000) to include more of the conversation.'
+  );
+}
+
+function jsonTruncationResult(output: unknown, maxChars: number): Record<string, unknown> {
   const full = JSON.stringify(output, null, 2);
   if (full.length <= maxChars) {
-    return { output, truncated: false, omitted_chars: 0 };
+    return {
+      simulation_output: output,
+      truncated: false,
+      max_chars: maxChars,
+    };
   }
-  const cut = full.slice(0, maxChars);
   return {
-    output: cut,
+    simulation_output: full.slice(0, maxChars),
     truncated: true,
+    max_chars: maxChars,
+    truncation_note:
+      'Output was truncated as pretty-printed JSON; call again with a higher max_chars (up to 32000) to recover omitted content, or use get_run_details for run metadata.',
     omitted_chars: full.length - maxChars,
   };
 }
 
+function conversationResult(excerpt: Excerpt, maxChars: number): Record<string, unknown> {
+  return {
+    simulation_output: excerpt.output,
+    truncated: excerpt.truncated,
+    max_chars: maxChars,
+    turns_included: excerpt.turns_included,
+    turns_omitted: excerpt.turns_omitted,
+    ...(excerpt.truncated ? { truncation_note: omittedTurnsNote(excerpt.turns_omitted) } : {}),
+  };
+}
+
 export function shapeRunOutput(output: RunOutput, maxChars: number): Record<string, unknown> {
-  const messages = flattenMessages(output);
-  if (messages !== null) {
-    const shaped = truncateMessageList(messages, maxChars);
-    if (shaped !== null) {
-      return {
-        simulation_output: shaped.output,
-        truncated: shaped.truncated,
-        max_chars: maxChars,
-        turns_included: shaped.turns_included,
-        turns_omitted: shaped.turns_omitted,
-        ...(shaped.omitted_chars !== undefined ? { omitted_chars: shaped.omitted_chars } : {}),
-      };
+  const conversation = pickConversation(output);
+  if (conversation !== null) {
+    const excerpted = excerptConversation(conversation, maxChars);
+    if (excerpted !== null) {
+      return conversationResult(excerpted, maxChars);
     }
+
+    // A single remaining turn does not fit. For the served history shape, keep
+    // metadata and report every turn omitted instead of cutting pretty JSON.
+    if (conversation.kind === 'history') {
+      return conversationResult(
+        {
+          output: wrapConversation(conversation, []),
+          truncated: true,
+          turns_included: 0,
+          turns_omitted: conversation.turns.length,
+        },
+        maxChars
+      );
+    }
+
+    return jsonTruncationResult(wrapConversation(conversation, conversation.turns), maxChars);
   }
 
-  const shaped = truncateJsonOutput(output, maxChars);
-  return {
-    simulation_output: shaped.output,
-    truncated: shaped.truncated,
-    max_chars: maxChars,
-    ...(shaped.truncated
-      ? {
-          truncation_note:
-            'Output was truncated as pretty-printed JSON; call again with a higher max_chars (up to 32000) to recover omitted content, or use get_run_details for run metadata.',
-          omitted_chars: shaped.omitted_chars,
-        }
-      : {}),
-  };
+  return jsonTruncationResult(output, maxChars);
 }
 
 export function createGetRunOutputHandler(ctx: ToolContext) {
