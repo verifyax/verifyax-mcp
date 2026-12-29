@@ -117,14 +117,34 @@ describe('simulations', () => {
   });
 
   it('fetches evaluation results by job uuid', async () => {
+    const served = {
+      uuid: 'eval-1',
+      simulation_uuid: 'run-1',
+      current_status: 'COMPLETED',
+      evaluation: {
+        executive_summary: 'The agent completed the interview.',
+        skills: [
+          {
+            tag: 'clarity',
+            grade_label: 'pass',
+            grade_color: '#2e7d32',
+            evaluations: [{ verdict: 'correct', question: 'What is 2+2?', answer: '4' }],
+          },
+        ],
+      },
+    };
     server.use(
-      http.get(`${API_BASE}/simulations/evaluations/eval-1`, () =>
-        HttpResponse.json({ overall_score: 0.82 })
-      )
+      http.get(`${API_BASE}/simulations/evaluations/eval-1`, () => HttpResponse.json(served))
     );
 
     const evaluation = await makeClient().simulations.getEvaluation('eval-1');
-    expect(evaluation).toMatchObject({ overall_score: 0.82 });
+    expect(evaluation).toMatchObject({
+      current_status: 'COMPLETED',
+      evaluation: {
+        skills: [{ tag: 'clarity', grade_label: 'pass', grade_color: '#2e7d32' }],
+      },
+    });
+    expect(evaluation).not.toHaveProperty('overall_score');
   });
 
   it('unwraps the evaluation report envelope on success', async () => {
@@ -132,13 +152,25 @@ describe('simulations', () => {
       http.get(`${API_BASE}/simulations/run-1/evaluation`, () =>
         HttpResponse.json({
           success: true,
-          data: { overall_score: 0.75, current_status: 'COMPLETED' },
+          data: {
+            current_status: 'COMPLETED',
+            evaluation: {
+              executive_summary: 'The agent completed the interview.',
+              skills: [{ tag: 'clarity', grade_label: 'weak', grade_color: '#ed6c02' }],
+            },
+          },
         })
       )
     );
 
     const report = await makeClient().simulations.getEvaluationReport('run-1');
-    expect(report).toMatchObject({ overall_score: 0.75, current_status: 'COMPLETED' });
+    expect(report).toMatchObject({
+      current_status: 'COMPLETED',
+      evaluation: {
+        skills: [{ tag: 'clarity', grade_label: 'weak', grade_color: '#ed6c02' }],
+      },
+    });
+    expect(report).not.toHaveProperty('overall_score');
   });
 
   it('throws when the evaluation report envelope has no payload', async () => {
@@ -166,15 +198,53 @@ describe('simulations', () => {
   });
 
   it('fetches run output', async () => {
-    server.use(
-      http.get(`${API_BASE}/simulations/run-1/output`, () =>
-        HttpResponse.json({ rounds: [{ messages: [] }] })
-      )
-    );
+    const served = {
+      id: 'run-1',
+      name: 'interview run',
+      outcome: 'completed',
+      reason: null,
+      started_at: '2026-12-01T00:00:00Z',
+      completed_at: '2026-12-01T00:01:00Z',
+      duration_seconds: 60,
+      total_messages: 2,
+      history: {
+        entries: [
+          {
+            index: 0,
+            transcript_index: 0,
+            timestamp: '2026-12-01T00:00:10Z',
+            kind: 'message',
+            transcript_entry: {
+              timestamp: '2026-12-01T00:00:10Z',
+              from_agent: 'npc',
+              to_agent: 'agent',
+              content: 'Hello',
+              files: [],
+            },
+          },
+        ],
+      },
+    };
+    server.use(http.get(`${API_BASE}/simulations/run-1/output`, () => HttpResponse.json(served)));
 
-    expect(await makeClient().simulations.getOutput('run-1')).toMatchObject({
-      rounds: expect.anything(),
+    const output = await makeClient().simulations.getOutput('run-1');
+    expect(output).toMatchObject({
+      id: 'run-1',
+      outcome: 'completed',
+      total_messages: 2,
+      history: {
+        entries: [
+          {
+            index: 0,
+            kind: 'message',
+            transcript_entry: { from_agent: 'npc', to_agent: 'agent', content: 'Hello' },
+          },
+        ],
+      },
     });
+    expect(output).not.toHaveProperty('rounds');
+    expect(output).not.toHaveProperty('input');
+    expect(output).not.toHaveProperty('usage');
   });
 
   it('downloads a binary run artifact as raw bytes', async () => {
