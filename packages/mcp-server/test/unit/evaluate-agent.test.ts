@@ -5,6 +5,52 @@ import {
 } from '../../src/tools/evaluate-agent.js';
 import { payloadOf, stubContext } from './helpers.js';
 
+/** Public evaluation job payload: report fields, skill labels, rows, steps, summaries, errors. */
+const servedEvaluationJob = {
+  uuid: 'eval-1',
+  simulation_uuid: 'r1',
+  current_status: 'COMPLETED',
+  evaluation: {
+    executive_summary: 'The agent handled the request clearly.',
+    improvements_summary: 'Confirm the caller’s request before closing.',
+    improvements: [
+      { tag: 'empathy', suggestions: ['Acknowledge the caller before offering options.'] },
+    ],
+    skills: [
+      {
+        tag: 'empathy',
+        grade_label: 'Proficient',
+        grade_color: '#2f9e44',
+        evaluations: [
+          {
+            verdict: 'correct',
+            question: 'Did the agent acknowledge the caller?',
+            answer: 'Yes, the agent greeted the caller and asked how to help.',
+            grade_label: 'Proficient',
+            grade_color: '#2f9e44',
+          },
+        ],
+      },
+    ],
+    steps: [
+      {
+        step_id: 'step-1',
+        title: 'Greet the caller',
+        summary: 'The agent greeted the caller and asked how to help.',
+        transcript: [
+          {
+            sender: 'npc',
+            receiver: 'agent',
+            text: 'Hello, I need help with my order.',
+            time: '2026-12-01T00:00:00Z',
+          },
+        ],
+      },
+    ],
+    errors: [],
+  },
+};
+
 describe('evaluate_agent', () => {
   it('scales poll timeout with timeout_minutes', () => {
     expect(evaluatePollTimeoutMs(undefined)).toBe(600_000);
@@ -21,7 +67,7 @@ describe('evaluate_agent', () => {
         body: { simulation_uuid: 'r1', evaluation_job_uuid: 'eval-1' },
       },
       // Order matters: the evaluations route must precede the generic run route.
-      { method: 'GET', match: '/simulations/evaluations/', body: { overall_score: 0.83 } },
+      { method: 'GET', match: '/simulations/evaluations/', body: servedEvaluationJob },
       { method: 'GET', match: '/simulations/r1', body: { uuid: 'r1', status: 'COMPLETED' } },
       {
         method: 'GET',
@@ -34,14 +80,16 @@ describe('evaluate_agent', () => {
       simulation_uuid: string;
       run_status: string;
       credits_estimate: number;
-      evaluation: { overall_score: number };
+      evaluation: typeof servedEvaluationJob;
     }>(await createEvaluateAgentHandler(ctx)({ agent_uuid: 'a1', scenario_uuid: 's1' }));
 
     expect(payload.success).toBe(true);
     expect(payload.simulation_uuid).toBe('r1');
     expect(payload.run_status).toBe('COMPLETED');
     expect(payload.credits_estimate).toBe(7);
-    expect(payload.evaluation.overall_score).toBe(0.83);
+    expect(payload.evaluation).toEqual(servedEvaluationJob);
+    expect(payload.evaluation.evaluation.skills[0]?.grade_label).toBe('Proficient');
+    expect(payload.evaluation.evaluation).not.toHaveProperty('overall_score');
   });
 
   it('surfaces a FAILED run as a structured error', async () => {
@@ -60,7 +108,7 @@ describe('evaluate_agent', () => {
       { method: 'POST', match: 'workspace-credit-preview', body: { newRunEstimatedCredits: 7 } },
       // Neither the simulate response nor the run carries a scalar evaluation_job_uuid.
       { method: 'POST', match: 'engine/simulate/scenario', body: { simulation_uuid: 'r1' } },
-      { method: 'GET', match: '/simulations/evaluations/', body: { overall_score: 0.5 } },
+      { method: 'GET', match: '/simulations/evaluations/', body: servedEvaluationJob },
       {
         method: 'GET',
         match: '/jobs/eval-9',
@@ -76,11 +124,12 @@ describe('evaluate_agent', () => {
         },
       },
     ]);
-    const payload = payloadOf<{ success: boolean; evaluation: { overall_score: number } }>(
+    const payload = payloadOf<{ success: boolean; evaluation: typeof servedEvaluationJob }>(
       await createEvaluateAgentHandler(ctx)({ agent_uuid: 'a1', scenario_uuid: 's1' })
     );
     expect(payload.success).toBe(true);
-    expect(payload.evaluation.overall_score).toBe(0.5);
+    expect(payload.evaluation).toEqual(servedEvaluationJob);
+    expect(payload.evaluation.evaluation.skills[0]?.grade_label).toBe('Proficient');
   });
 
   it('fails explicitly when the run completes but no evaluation can be started', async () => {
@@ -104,7 +153,7 @@ describe('evaluate_agent', () => {
         match: 'engine/simulate/scenario',
         body: { simulation_uuid: 'r1', evaluation_job_uuid: 'eval-1' },
       },
-      { method: 'GET', match: '/simulations/evaluations/', body: { overall_score: 0.83 } },
+      { method: 'GET', match: '/simulations/evaluations/', body: servedEvaluationJob },
       { method: 'GET', match: '/simulations/r1', body: { uuid: 'r1', status: 'COMPLETED' } },
       {
         method: 'GET',
@@ -129,7 +178,7 @@ describe('evaluate_agent', () => {
         match: 'engine/simulate/scenario',
         body: { simulation_uuid: 'r1', evaluation_job_uuid: 'eval-1' },
       },
-      { method: 'GET', match: '/simulations/evaluations/', body: { overall_score: 0.83 } },
+      { method: 'GET', match: '/simulations/evaluations/', body: servedEvaluationJob },
       { method: 'GET', match: '/simulations/r1', body: { uuid: 'r1', status: 'COMPLETED' } },
       {
         method: 'GET',
