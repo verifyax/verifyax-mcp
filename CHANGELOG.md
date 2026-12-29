@@ -7,14 +7,20 @@ packages are versioned in lockstep for v1.x. Format follows
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-29
+
+**0.5.2** ships allowlisted public evaluation and run output in the MCP tools and SDK, refreshes the
+OpenAPI mirror (90 operations), and drops score/trigger helpers the gateway no longer exposes.
+
 Resynced the SDK's OpenAPI mirror to the canonical gateway spec (now 90 operations). The spec
 dropped the score-shortcut endpoints that upstream issue #3095 flagged as wrongly enveloped, so the
 SDK helpers built on them are removed. A follow-up pass then reconciled four SDK-vs-spec drifts
 exposed by the sync, each verified against the live API first.
 
 Public evaluation and run-output routes now return the allowlisted report and conversation
-(verification#7842). Tool copy talks about skill labels. The SDK OpenAPI mirror is unchanged until
-the published spec matches that contract.
+(verification#7842). Tool copy talks about skill labels. The published OpenAPI description for
+`GET /output` still references stored `SimulationOutput`; hand-written SDK/MCP types match the
+served contract.
 
 ### Breaking
 
@@ -432,7 +438,8 @@ First public release. `@verifyax/sdk` and `@verifyax/mcp-server` published to np
 - Documentation: top-level README, per-package READMEs, `docs/tool-descriptions.md`,
   `CONTRIBUTING.md`.
 
-[Unreleased]: https://github.com/verifyax/verifyax-mcp/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/verifyax/verifyax-mcp/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/verifyax/verifyax-mcp/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/verifyax/verifyax-mcp/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/verifyax/verifyax-mcp/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/verifyax/verifyax-mcp/compare/v0.4.0...v0.4.1
